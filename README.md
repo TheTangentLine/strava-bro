@@ -5,6 +5,7 @@ A private weekly leaderboard for a group of friends who all use Strava and iPhon
 - **Frontend:** a web app your friends add to their iPhone Home Screen. No App Store, no Mac, no fees.
 - **Backend:** a Cloudflare Worker with a D1 (SQLite) database, on the free plan. Always on, HTTPS built in, nothing to run at home.
 - **Data:** pulled from the Strava API with each friend's permission. Only this week's totals are shared, and only by people who opt in.
+- **Extras:** a group target everyone agrees to, streaks for weeks in a row on target, a Monday recap of last week, and push notifications when someone passes you.
 
 > **About the name:** Strava's brand guidelines don't allow "Strava" in your app's name. "Weekly Leaderboard" is a placeholder, so pick your own.
 
@@ -12,18 +13,47 @@ A private weekly leaderboard for a group of friends who all use Strava and iPhon
 
 Grey liquid glass over a low-poly 3D valley (three.js), with lime accents. Shown with the demo's made-up friends (`npm run demo`).
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/join.jpg" width="200" alt="Join screen: invite code and Connect with Strava"><br><sub>Join</sub></td>
-    <td align="center"><img src="docs/screenshots/board.jpg" width="200" alt="Board: weekly target and a pending proposal with everyone's votes"><br><sub>Group target and votes</sub></td>
-    <td align="center"><img src="docs/screenshots/standings.jpg" width="200" alt="Standings: podium, ranked rows with target markers, your activities"><br><sub>Standings</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/target-editor.jpg" width="200" alt="Proposing a new weekly target"><br><sub>Propose a target</sub></td>
-    <td align="center"><img src="docs/screenshots/settings.jpg" width="200" alt="Settings: nickname, sharing, sign out, privacy note"><br><sub>Settings</sub></td>
-    <td></td>
-  </tr>
-</table>
+### Join
+
+Enter the invite code and connect with Strava. Sign in from the Home Screen app, not Safari.
+
+<p align="center"><img src="docs/screenshots/join.jpg" width="300" alt="Join screen: invite code and Connect with Strava"></p>
+
+### Last week and the group target
+
+On Monday a card sums up last week: who won, and how many hit the target. Below it is this week's target, and a new proposal everyone has to agree to.
+
+<p align="center"><img src="docs/screenshots/board.jpg" width="300" alt="Board: last week recap card, weekly target and a pending proposal with votes"></p>
+
+### Podium
+
+Your total and place, with a 3D podium. The lime plane marks the target.
+
+<p align="center"><img src="docs/screenshots/podium.jpg" width="300" alt="Podium: your distance, place and a 3D podium with the target plane"></p>
+
+### Standings and streaks
+
+Everyone sharing, ranked, with a marker at the target. A ✓ means they reached it, and 🔥N counts the weeks in a row on target. Only you see your own activities.
+
+<p align="center"><img src="docs/screenshots/standings.jpg" width="300" alt="Standings with target markers, checkmarks and streak chips, then your activities"></p>
+
+### Time
+
+The same board by moving time.
+
+<p align="center"><img src="docs/screenshots/time.jpg" width="300" alt="Standings by moving time"></p>
+
+### Propose a target
+
+Pick distance or time and propose it. It starts once everyone sharing agrees.
+
+<p align="center"><img src="docs/screenshots/target-editor.jpg" width="300" alt="Proposing a new weekly target"></p>
+
+### Settings and notifications
+
+Your name, sharing, and notifications: get a push when someone passes you, and the Monday recap.
+
+<p align="center"><img src="docs/screenshots/settings.jpg" width="300" alt="Settings: nickname, sharing, notifications switch, sign out"></p>
 
 ## At a glance
 
