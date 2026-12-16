@@ -1,0 +1,760 @@
+// The Home Screen web app. Plain ES module, no framework, no build step.
+// See docs/03-web-app.md for the screens and how the app moves between them.
+import {
+  formatMetric, formatDistance, formatDuration, formatCount,
+  rankEntries, gapLine, initials, hueFromKey, weekRangeLabel, timeAgo, weekdayLabel,
+} from './format.js';
+
+const METRICS = [
+  ['distance', 'Distance'],
+  ['movingTime', 'Time'],
+];
+const SPORTS = [
+  ['all', 'All'],
+  ['run', 'Run'],
+  ['walk', 'Walk'],
+];
+const SPORT_NOUNS = { all: 'runs or walks', run: 'runs', walk: 'walks' };
+const CONNECTING_TTL_MS = 15 * 60 * 1000;
+const STALE_MS = 60 * 1000;
+
+const root = document.getElementById('app');
+
+const store = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  remove: (k) => { try { localStorage.removeItem(k); } catch { /* private mode */ } },
+};
+
+const state = {
+  screen: null,
+  me: null,
+  board: null,
+  boardLoadedAt: 0,
+  boardError: null,
+  syncing: false,
+  metric: METRICS.some(([m]) => m === store.get('metric')) ? store.get('metric') : 'distance',
+  sport: SPORTS.some(([s]) => s === store.get('sport')) ? store.get('sport') : 'all',
+};
+
+let leaveScreen = null; // cleanup for the current screen (stops polling)
+let boardRequest = 0;
+
+// ---------- 3D (optional: the app works without WebGL) ----------
+
+const scene3d = import('./scene.js').catch(() => null);
+const podiumHost = document.createElement('div'); // kept across renders so its WebGL context survives
+podiumHost.className = 'podium-stage';
+podiumHost.setAttribute('aria-hidden', 'true');
+let podium = null;
+let background = null;
+
+/** Moves the runner in the background to your progress toward the weekly target. */
+function setTrailProgress(board) {
+  const t = board?.target?.active;
+  background?.setProgress(t ? t.you / t.value : null);
+}
+
+scene3d.then((m) => {
+  const canvas = document.getElementById('scene');
+  if (!m || !canvas) return;
+  try {
+    background = m.startBackground(canvas);
+    setTrailProgress(state.board);
+    document.documentElement.classList.add('has-3d');
+  } catch { /* no WebGL: the CSS gradient stays */ }
+});
+
+async function updatePodium(values, youPlace, target = null) {
+  const m = await scene3d;
+  if (!m) return;
+  try {
+    podium ??= m.createPodium(podiumHost);
+    podium.update(values, youPlace, target);
+  } catch {
+    podiumHost.closest('.podium')?.classList.add('no-3d');
+  }
+}
+
+// ---------- Helpers ----------
+
+/** Builds DOM safely: text always goes through textContent, never innerHTML. */
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'class') el.className = value;
+    else if (key.startsWith('on')) el.addEventListener(key.slice(2).toLowerCase(), value);
+    else if (key === 'vars') for (const [name, v] of Object.entries(value)) el.style.setProperty(name, v);
+    else if (key in el && typeof value !== 'string') el[key] = value;
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return el;
+}
+
+function show(screen, ...nodes) {
+  leaveScreen?.();
+  leaveScreen = null;
+  state.screen = screen;
+  root.replaceChildren(...nodes);
+}
+
+async function api(path, { method = 'GET', body, handle401 = false } = {}) {
+  const res = await fetch(path, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => null);
+  if (res.status === 401 && !handle401 && !path.startsWith('/auth/')) {
+    state.me = null;
+    state.board = null;
+    renderJoin();
+    throw Object.assign(new Error('Signed out'), { status: 401, handled: true });
+  }
+  if (!res.ok) {
+    throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), { status: res.status, data });
+  }
+  return data;
+}
+
+const isNetworkError = (err) => err instanceof TypeError || !navigator.onLine;
+
+function toast(message) {
+  document.querySelector('.toast')?.remove();
+  const el = h('div', { class: 'toast', role: 'status' }, message);
+  document.body.append(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => navigator.standalone === true
+  || matchMedia('(display-mode: standalone)').matches;
+
+// ---------- Boot ----------
+
+async function boot() {
+  show('boot', h('div', { class: 'center' }, h('div', { class: 'spinner', role: 'status', 'aria-label': 'Loading' })));
+  let me;
+  try {
+    me = await api('/api/me', { handle401: true });
+  } catch (err) {
+    if (err.status === 401) {
+      const at = Number(store.get('connectingAt'));
+      if (at && Date.now() - at < CONNECTING_TTL_MS) return renderConnecting();
+      store.remove('connectingAt');
+      return renderJoin();
+    }
+    return renderError(err);
+  }
+  store.remove('connectingAt');
+  state.me = me;
+  if (!me.onboarded) return renderOnboard();
+  state.board = null;
+  renderBoard();
+  loadBoard();
+}
+
+// ---------- 1. Join ----------
+
+function renderJoin(message = '') {
+  const showInstallHint = isIOS && !isStandalone() && !store.get('hideInstallHint');
+  const input = h('input', {
+    id: 'invite',
+    name: 'invite',
+    type: 'text',
+    autocomplete: 'off',
+    autocapitalize: 'none',
+    autocorrect: 'off',
+    spellcheck: 'false',
+    enterkeyhint: 'go',
+    value: store.get('inviteCode') || '',
+    placeholder: 'blue-otter-42',
+  });
+  const error = h('p', { class: 'error', role: 'alert' }, message);
+  const button = h('button', { class: 'strava-connect', type: 'submit' },
+    h('img', { src: '/brand/btn_strava_connect_with_orange.svg', alt: 'Connect with Strava', width: '237', height: '48' }));
+
+  async function onSubmit(e) {
+    e.preventDefault();
+    button.disabled = true;
+    error.textContent = '';
+    const inviteCode = input.value.trim();
+    if (inviteCode) store.set('inviteCode', inviteCode);
+    try {
+      const { url } = await api('/auth/start', { method: 'POST', body: inviteCode ? { inviteCode } : {} });
+      store.set('connectingAt', String(Date.now()));
+      location.href = url;
+    } catch (err) {
+      error.textContent = isNetworkError(err) ? "You're offline. Check your connection and try again." : err.message;
+      button.disabled = false;
+    }
+  }
+
+  const hint = showInstallHint && h('div', { class: 'card hint' },
+    h('p', null, h('strong', null, 'Install it first. '),
+      'Tap ', h('span', { class: 'share-icon', 'aria-label': 'Share' }), ' Share, then ',
+      h('strong', null, 'Add to Home Screen'), '. Open the app from your Home Screen and sign in there.'),
+    h('button', {
+      class: 'link small',
+      type: 'button',
+      onclick: (e) => { store.set('hideInstallHint', '1'); e.currentTarget.closest('.hint').remove(); },
+    }, 'Hide this'));
+
+  show('join', h('main', { class: 'screen join' },
+    h('header', { class: 'hero' },
+      h('img', { class: 'hero-icon', src: '/icons/icon-192.png', alt: '', width: '64', height: '64' }),
+      h('h1', null, 'Weekly Leaderboard'),
+      h('p', { class: 'muted' }, "This week's running and walking distance and time, with your friends. Resets every Monday.")),
+    hint,
+    h('form', { class: 'card stack', onsubmit: onSubmit },
+      h('label', { for: 'invite' }, 'Invite code ', h('span', { class: 'muted small' }, '(only needed the first time)')),
+      input,
+      error,
+      button),
+    h('p', { class: 'muted small center-text' },
+      "You'll be asked to let this app read your activities. Only runs and walks visible to Everyone or Followers count.")));
+}
+
+// ---------- 2. Connecting ----------
+
+function renderConnecting() {
+  let busy = false;
+  async function pollStatus() {
+    if (busy || state.screen !== 'connecting') return;
+    busy = true;
+    try {
+      const { status } = await api('/auth/status');
+      if (state.screen !== 'connecting') return;
+      if (status === 'done') {
+        store.remove('connectingAt');
+        boot();
+      } else if (status === 'expired' || status === 'none') {
+        store.remove('connectingAt');
+        renderJoin("That sign-in didn't finish. Try again.");
+      }
+    } catch {
+      // Offline or a hiccup: keep waiting.
+    } finally {
+      busy = false;
+    }
+  }
+
+  show('connecting', h('main', { class: 'screen center' },
+    h('div', { class: 'card stack center-text' },
+      h('div', { class: 'spinner', role: 'status', 'aria-label': 'Waiting for Strava' }),
+      h('h2', null, 'Finish in Strava'),
+      h('p', { class: 'muted' }, 'If it opened somewhere else, come back here when you’re done.'),
+      h('button', {
+        class: 'button secondary',
+        type: 'button',
+        onclick: () => { store.remove('connectingAt'); renderJoin(); },
+      }, 'Start again'))));
+
+  const timer = setInterval(() => document.visibilityState === 'visible' && pollStatus(), 2000);
+  const onVisible = () => document.visibilityState === 'visible' && pollStatus();
+  document.addEventListener('visibilitychange', onVisible);
+  leaveScreen = () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', onVisible);
+  };
+  pollStatus();
+}
+
+// ---------- 3. Onboarding ----------
+
+function renderOnboard() {
+  const name = h('input', {
+    id: 'nickname', type: 'text', maxlength: '24', required: true, autocomplete: 'nickname',
+    value: state.me?.nickname || '', enterkeyhint: 'done',
+  });
+  const share = h('input', { id: 'share', type: 'checkbox', checked: state.me?.shareOptIn === true });
+  const error = h('p', { class: 'error', role: 'alert' });
+  const save = h('button', { class: 'button', type: 'submit' }, 'Save');
+
+  async function onSubmit(e) {
+    e.preventDefault();
+    save.disabled = true;
+    error.textContent = '';
+    try {
+      state.me = await api('/api/me', { method: 'POST', body: { nickname: name.value, shareOptIn: share.checked } });
+      state.board = null;
+      renderBoard();
+      loadBoard();
+    } catch (err) {
+      if (err.handled) return;
+      error.textContent = isNetworkError(err) ? "You're offline. Try again in a moment." : err.message;
+      save.disabled = false;
+    }
+  }
+
+  show('onboard', h('main', { class: 'screen' },
+    h('header', { class: 'hero' }, h('h1', null, "You're in"), h('p', { class: 'muted' }, 'Two quick choices.')),
+    h('form', { class: 'card stack', onsubmit: onSubmit },
+      h('label', { for: 'nickname' }, 'Name on the leaderboard'),
+      name,
+      shareControl(share),
+      h('p', { class: 'muted small' }, "If you don't share, you'll only see your own totals."),
+      error,
+      save)));
+}
+
+function shareControl(checkbox) {
+  return h('div', { class: 'share' },
+    h('label', { class: 'check', for: checkbox.id }, checkbox, h('span', null, 'Show my weekly totals to the group')),
+    h('p', { class: 'muted small' },
+      'Your run and walk distance, moving time and number of activities for this week. No maps, routes, heart rate or activity details. You can turn this off any time.'));
+}
+
+// ---------- 4. Leaderboard ----------
+
+async function loadBoard() {
+  const id = ++boardRequest;
+  state.boardError = null;
+  try {
+    const board = await api(`/api/leaderboard?sport=${encodeURIComponent(state.sport)}`);
+    if (id !== boardRequest) return;
+    state.board = board;
+    state.boardLoadedAt = Date.now();
+    setTrailProgress(board);
+  } catch (err) {
+    if (err.handled || id !== boardRequest) return;
+    if (!state.board) return renderError(err);
+    state.boardError = isNetworkError(err) ? "You're offline. Showing what was loaded earlier." : err.message;
+  }
+  if (state.screen === 'board') renderBoard();
+}
+
+async function refresh() {
+  if (state.syncing) return;
+  state.syncing = true;
+  renderBoard();
+  try {
+    await api('/api/sync', { method: 'POST', body: {} });
+    toast('Updated from Strava.');
+  } catch (err) {
+    if (err.handled) return;
+    if (err.status === 429) toast('Already up to date.');
+    else toast(isNetworkError(err) ? "You're offline." : err.message);
+  } finally {
+    state.syncing = false;
+  }
+  await loadBoard();
+}
+
+function renderBoard() {
+  const b = state.board;
+  const header = h('header', { class: 'board-header' },
+    h('div', { class: 'title' },
+      h('h1', null, 'This week'),
+      b && h('span', { class: 'muted' }, weekRangeLabel(b.week))),
+    h('div', { class: 'actions' },
+      h('button', {
+        class: `icon-button${state.syncing ? ' spinning' : ''}`,
+        type: 'button',
+        'aria-label': 'Refresh from Strava',
+        disabled: state.syncing,
+        onclick: refresh,
+      }, '↻'),
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Settings', onclick: renderSettings }, '⚙')));
+
+  const tabs = h('nav', { class: 'tabs', 'aria-label': 'Metric' },
+    METRICS.map(([value, label]) => h('button', {
+      type: 'button',
+      class: 'tab',
+      'aria-pressed': String(state.metric === value),
+      onclick: () => {
+        state.metric = value;
+        store.set('metric', value);
+        renderBoard();
+      },
+    }, label)));
+
+  const chips = h('nav', { class: 'chips', 'aria-label': 'Sport' },
+    SPORTS.map(([value, label]) => h('button', {
+      type: 'button',
+      class: 'chip',
+      'aria-pressed': String(state.sport === value),
+      onclick: () => {
+        if (state.sport === value) return;
+        state.sport = value;
+        store.set('sport', value);
+        loadBoard();
+        renderBoard();
+      },
+    }, label)));
+
+  const body = !b
+    ? [h('div', { class: 'card center' }, h('div', { class: 'spinner', role: 'status', 'aria-label': 'Loading' }))]
+    : [
+      state.boardError && h('p', { class: 'error card' }, state.boardError),
+      targetCard(b),
+      b.sharing ? standings(b) : notSharing(b),
+      myActivities(b),
+      footer(b),
+    ];
+
+  const chipScroll = root.querySelector('.chips')?.scrollLeft ?? 0;
+  show('board', h('main', { class: 'screen board' }, header, tabs, chips, body));
+  chips.scrollLeft = chipScroll; // keep the sideways scroll of the chip row across re-renders
+}
+
+function standings(b) {
+  const ranked = rankEntries(b.entries, state.metric);
+  const anyActivity = ranked.some((e) => e.activities > 0);
+  if (!anyActivity) {
+    return h('section', { class: 'card empty' },
+      h('p', null, `No ${SPORT_NOUNS[state.sport]} yet this week.`),
+      h('p', { class: 'muted' }, 'First one out the door takes the lead.'));
+  }
+  const gap = gapLine(ranked, state.metric);
+  const top3 = ranked.slice(0, 3);
+  const goal = shownTarget(b); // the target line, when it's for this tab and every sport
+  const reached = new Set(b.target?.active?.reachedKeys ?? []);
+  const scale = Math.max(ranked[0]?.[state.metric] || 0, goal || 0);
+  updatePodium(top3.map((e) => e[state.metric]), top3.findIndex((e) => e.isYou), goal);
+  const mine = ranked.find((e) => e.isYou);
+  const podiumCard = h('section', { class: 'card podium' },
+    mine && h('div', { class: 'hero-stat' },
+      h('span', { class: 'eyebrow' }, `You \u00b7 ${ordinal(mine.rank)} of ${ranked.length}`),
+      bigNumber(formatMetric(state.metric, mine[state.metric])),
+      goal && h('span', { class: 'big-of' }, `of ${formatTarget(state.metric, goal)} target`)),
+    podiumHost,
+    h('div', { class: 'podium-labels' }, [1, 0, 2].map((i) => {
+      const e = top3[i];
+      return h('div', { class: `podium-label${e?.isYou ? ' you' : ''}` },
+        e && [
+          h('span', { class: 'podium-place' }, ['1st', '2nd', '3rd'][i]),
+          h('span', { class: 'podium-name' }, e.isYou ? 'You' : e.nickname),
+          h('span', { class: 'podium-value' }, formatMetric(state.metric, e[state.metric])),
+        ]);
+    })));
+  return [podiumCard, h('section', { class: 'card standings', 'aria-label': 'Leaderboard' },
+    h('ol', { class: 'rows' }, ranked.map((e) => h('li', { class: `row${e.isYou ? ' you' : ''}` },
+      h('span', { class: 'rank' }, String(e.rank)),
+      h('span', { class: 'avatar', vars: { '--hue': String(hueFromKey(e.key)) }, 'aria-hidden': 'true' }, initials(e.nickname)),
+      h('span', { class: 'name' }, e.isYou ? 'You' : e.nickname,
+        reached.has(e.key) && h('span', { class: 'hit', title: 'Hit the target' }, '\u2713')),
+      h('span', { class: 'value' }, formatMetric(state.metric, e[state.metric])),
+      h('span', {
+        class: 'bar',
+        vars: {
+          '--w': `${(scale > 0 ? (e[state.metric] / scale) * 100 : 0).toFixed(1)}%`,
+          ...(goal ? { '--t': `${((goal / scale) * 100).toFixed(1)}%` } : {}),
+        },
+        'aria-hidden': 'true',
+      }, goal && h('span', { class: 'bar-target' }))))),
+    gap && h('p', { class: 'gap' }, gap))];
+}
+
+/** "38.1 km" → big "38.1" and a small lime "KM", like a poster. */
+function bigNumber(text) {
+  return h('span', { class: 'big-number' }, text.split(/(\d[\d.,]*)/).filter(Boolean).map((part) =>
+    /^\d/.test(part) ? h('span', { class: 'big-digits' }, part) : h('span', { class: 'big-unit' }, part.trim())));
+}
+
+function ordinal(n) {
+  const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th';
+  return `${n}${s}`;
+}
+
+// ---------- Group target ----------
+
+/** The target value to draw on the board, or null if it's for another tab or a sport filter is on. */
+function shownTarget(b) {
+  const t = b.target?.active;
+  return t && t.metric === state.metric && state.sport === 'all' ? t.value : null;
+}
+
+/** "20 km" rather than "20.0 km" for round targets. */
+const formatTarget = (metric, value) => (metric === 'distance' && value % 1000 === 0
+  ? `${value / 1000} km`
+  : formatMetric(metric, value));
+
+function targetCard(b) {
+  const { active, pending } = b.target ?? {};
+  if (!active && !pending && !b.sharing) return null;
+
+  const activeBlock = active
+    ? h('div', { class: 'target-active' },
+      h('div', { class: 'target-head' },
+        h('span', { class: 'eyebrow' }, 'Weekly target'),
+        b.sharing && h('span', { class: 'muted small' }, `${active.reached} of ${active.members} there`)),
+      h('p', { class: 'target-value' }, formatTarget(active.metric, active.value), h('span', { class: 'muted' }, ' each')),
+      h('div', { class: 'progress', vars: { '--p': `${Math.min(100, (active.you / active.value) * 100).toFixed(1)}%` } }),
+      h('p', { class: 'muted small' }, active.you >= active.value
+        ? `Done! ${formatMetric(active.metric, active.you)} this week.`
+        : `You: ${formatMetric(active.metric, active.you)}. ${formatMetric(active.metric, active.value - active.you)} to go.`))
+    : h('div', { class: 'target-none' },
+      h('span', { class: 'eyebrow' }, 'Weekly target'),
+      h('p', { class: 'muted' }, 'No target yet. Set one, and once everyone agrees it shows on the board.'));
+
+  const pendingBlock = pending && h('div', { class: 'target-pending' },
+    h('span', { class: 'eyebrow muted-eyebrow' },
+      pending.proposedByYou ? 'You proposed' : `${pending.proposedBy} proposed`),
+    h('p', { class: 'target-value small-value' },
+      formatTarget(pending.metric, pending.value), h('span', { class: 'muted' }, ' each')),
+    h('ul', { class: 'votes' }, pending.votes.map((v) => h('li', { class: `vote${v.agreed ? ' agreed' : ''}` },
+      h('span', { class: 'avatar small-avatar', vars: { '--hue': String(hueFromKey(v.key)) } }, initials(v.nickname)),
+      h('span', null, v.isYou ? 'You' : v.nickname),
+      h('span', { class: 'vote-mark' }, v.agreed ? '\u2713' : '\u2026')))),
+    h('p', { class: 'muted small' }, (() => {
+      const waiting = pending.votes.filter((v) => !v.agreed).length;
+      return `Waiting for ${waiting} more. ${active ? 'The current target stays until everyone agrees.' : ''}`;
+    })()),
+    h('div', { class: 'row-buttons' },
+      !pending.youAgreed && h('button', { class: 'button', type: 'button', onclick: () => voteTarget(pending.id, 'agree') }, 'Agree'),
+      !pending.youAgreed && h('button', { class: 'button secondary', type: 'button', onclick: () => voteTarget(pending.id, 'decline') }, 'Decline'),
+      pending.canWithdraw && h('button', { class: 'button secondary', type: 'button', onclick: () => withdrawTarget(pending.id) }, 'Withdraw')));
+
+  return h('section', { class: 'card target stack' },
+    activeBlock,
+    pendingBlock,
+    b.sharing && !pending && h('button', { class: 'button secondary', type: 'button', onclick: renderTargetEditor },
+      active ? 'Change the target' : 'Set a target'),
+    b.sharing && pending && h('button', { class: 'link small', type: 'button', onclick: renderTargetEditor }, 'Propose something else'));
+}
+
+async function targetAction(path, body, done) {
+  try {
+    await api(path, { method: 'POST', body });
+    if (done) toast(done);
+  } catch (err) {
+    if (err.handled) return;
+    toast(isNetworkError(err) ? "You're offline." : err.message);
+  }
+  await loadBoard();
+}
+
+function voteTarget(id, vote) {
+  if (vote === 'decline' && !confirm('Decline this target? That cancels the proposal for everyone.')) return;
+  targetAction('/api/target/vote', { id, vote }, vote === 'agree' ? 'You agreed.' : 'Proposal declined.');
+}
+
+function withdrawTarget(id) {
+  targetAction('/api/target/withdraw', { id }, 'Proposal withdrawn.');
+}
+
+const TARGET_PRESETS = {
+  distance: [10, 20, 30, 50],
+  movingTime: [2, 3, 5, 8],
+};
+
+function renderTargetEditor() {
+  const current = state.board?.target?.active;
+  let metric = current?.metric ?? 'distance';
+  const error = h('p', { class: 'error', role: 'alert' });
+  const input = h('input', { id: 'target-value', type: 'text', inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'done' });
+  const unit = h('span', { class: 'input-unit' });
+  const segs = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Measure' });
+  const presets = h('div', { class: 'chips' });
+  const submit = h('button', { class: 'button', type: 'submit' }, 'Propose to the group');
+
+  function paint() {
+    unit.textContent = metric === 'distance' ? 'km' : 'hours';
+    if (current?.metric === metric) {
+      input.value = String(metric === 'distance' ? current.value / 1000 : +(current.value / 3600).toFixed(2));
+    } else {
+      input.value = '';
+    }
+    input.placeholder = metric === 'distance' ? '30' : '4';
+    segs.replaceChildren(...[['distance', 'Distance'], ['movingTime', 'Time']].map(([m, label]) => h('button', {
+      type: 'button', class: 'tab', 'aria-pressed': String(metric === m), onclick: () => { metric = m; paint(); },
+    }, label)));
+    presets.replaceChildren(...TARGET_PRESETS[metric].map((n) => h('button', {
+      type: 'button', class: 'chip', onclick: () => { input.value = String(n); },
+    }, metric === 'distance' ? `${n} km` : `${n} h`)));
+  }
+  paint();
+
+  async function onSubmit(e) {
+    e.preventDefault();
+    error.textContent = '';
+    const n = Number(input.value.replace(',', '.'));
+    if (!Number.isFinite(n) || n <= 0) {
+      error.textContent = metric === 'distance' ? 'Enter a distance in km.' : 'Enter a time in hours.';
+      return;
+    }
+    submit.disabled = true;
+    try {
+      await api('/api/target', { method: 'POST', body: { metric, value: metric === 'distance' ? n * 1000 : n * 3600 } });
+      toast('Proposed. Waiting for everyone to agree.');
+      renderBoard();
+      loadBoard();
+    } catch (err) {
+      if (err.handled) return;
+      error.textContent = isNetworkError(err) ? "You're offline. Try again in a moment." : err.message;
+      submit.disabled = false;
+    }
+  }
+
+  show('target', h('main', { class: 'screen settings' },
+    h('header', { class: 'board-header' },
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Back', onclick: () => renderBoard() }, '\u2039'),
+      h('h1', null, current ? 'Change target' : 'Set a target'),
+      h('span', { class: 'icon-spacer' })),
+    h('form', { class: 'card stack', onsubmit: onSubmit },
+      h('p', { class: 'muted' }, 'One weekly goal each, the same for everyone. Runs and walks both count.'),
+      segs,
+      h('label', { for: 'target-value' }, 'Each person, per week'),
+      h('div', { class: 'input-with-unit' }, input, unit),
+      presets,
+      error,
+      submit,
+      h('p', { class: 'muted small' }, current
+        ? `Everyone sharing has to agree before it changes. Until then the target stays at ${formatTarget(current.metric, current.value)}.`
+        : 'Everyone sharing has to agree before it starts.'))));
+  input.focus();
+}
+
+function notSharing(b) {
+  return h('section', { class: 'card stack' },
+    h('p', null, "You're not sharing, so you only see your own totals."),
+    totalsGrid(b.me),
+    h('button', { class: 'button', type: 'button', onclick: renderSettings }, 'Join the leaderboard'));
+}
+
+function totalsGrid(me) {
+  return h('dl', { class: 'totals' },
+    h('div', null, h('dt', null, 'Distance'), h('dd', null, formatDistance(me.distance))),
+    h('div', null, h('dt', null, 'Time'), h('dd', null, formatDuration(me.movingTime))),
+    h('div', null, h('dt', null, 'Activities'), h('dd', null, formatCount(me.activities))));
+}
+
+function myActivities(b) {
+  return h('section', { class: 'card' },
+    h('h2', null, 'Your activities'),
+    b.myActivities.length === 0
+      ? h('p', { class: 'muted' }, `No ${SPORT_NOUNS[state.sport]} yet this week.`)
+      : h('ul', { class: 'activities' }, b.myActivities.map((a) => h('li', null,
+        h('span', { class: 'day' }, weekdayLabel(a.startDate, b.week.timeZone)),
+        h('span', { class: 'activity' },
+          h('span', { class: 'activity-name' }, a.name || a.sportType),
+          h('span', { class: 'muted small' },
+            [a.sportType, formatDistance(a.distance), formatDuration(a.movingTime)].join(' · '))),
+        h('a', { class: 'strava-link', href: a.url, target: '_blank', rel: 'noopener' }, 'View on Strava')))));
+}
+
+function footer(b) {
+  return h('footer', { class: 'footer' },
+    h('p', { class: 'muted small' }, `Resets Monday 12:00 am · Updated ${timeAgo(b.lastSyncAt)}`),
+    h('img', { class: 'powered', src: '/brand/api_logo_pwrdBy_strava_horiz_white.svg', alt: 'Powered by Strava', width: '183', height: '19' }));
+}
+
+// ---------- 5. Settings ----------
+
+function renderSettings() {
+  const name = h('input', {
+    id: 'nickname', type: 'text', maxlength: '24', required: true, autocomplete: 'nickname',
+    value: state.me?.nickname || '',
+  });
+  const share = h('input', { id: 'share', type: 'checkbox', checked: state.me?.shareOptIn === true });
+  const error = h('p', { class: 'error', role: 'alert' });
+  const save = h('button', { class: 'button', type: 'submit' }, 'Save');
+
+  const backToBoard = () => { renderBoard(); if (!state.board) loadBoard(); };
+
+  async function onSubmit(e) {
+    e.preventDefault();
+    save.disabled = true;
+    error.textContent = '';
+    try {
+      state.me = await api('/api/me', { method: 'POST', body: { nickname: name.value, shareOptIn: share.checked } });
+      state.board = null;
+      renderBoard();
+      loadBoard();
+    } catch (err) {
+      if (err.handled) return;
+      error.textContent = isNetworkError(err) ? "You're offline. Try again in a moment." : err.message;
+      save.disabled = false;
+    }
+  }
+
+  async function signOut() {
+    try {
+      await api('/api/logout', { method: 'POST', body: {} });
+    } catch (err) {
+      if (err.handled) return;
+      return toast(isNetworkError(err) ? "You're offline." : err.message);
+    }
+    state.me = null;
+    state.board = null;
+    renderJoin();
+  }
+
+  async function disconnect() {
+    const ok = confirm('Disconnect Strava and delete your data?\n\n'
+      + "This removes the app's access to your Strava account and deletes your name, settings and this week's activities from the leaderboard. It can't be undone.");
+    if (!ok) return;
+    try {
+      await api('/api/disconnect', { method: 'POST', body: {} });
+    } catch (err) {
+      if (err.handled) return;
+      return toast(isNetworkError(err) ? "You're offline." : err.message);
+    }
+    state.me = null;
+    state.board = null;
+    renderJoin("You're disconnected, and your data has been deleted.");
+  }
+
+  show('settings', h('main', { class: 'screen settings' },
+    h('header', { class: 'board-header' },
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Back', onclick: backToBoard }, '‹'),
+      h('h1', null, 'Settings'),
+      h('span', { class: 'icon-spacer' })),
+    h('form', { class: 'card stack', onsubmit: onSubmit },
+      h('label', { for: 'nickname' }, 'Name on the leaderboard'),
+      name,
+      shareControl(share),
+      error,
+      save),
+    h('section', { class: 'card stack' },
+      h('button', { class: 'button secondary', type: 'button', onclick: signOut }, 'Sign out'),
+      h('p', { class: 'muted small' }, 'Signs out on this device only. Your Strava connection and data stay.'),
+      h('button', { class: 'button danger', type: 'button', onclick: disconnect }, 'Disconnect Strava and delete my data')),
+    h('section', { class: 'card privacy' },
+      h('h2', null, 'Privacy'),
+      h('p', null, h('strong', null, 'What this app keeps: '),
+        "your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips “Only You” activities."),
+      h('p', null, h('strong', null, 'Who sees what: '),
+        'if you share, the group sees your weekly totals. Only you see your individual activities.'),
+      h('p', null, h('strong', null, 'How long: '),
+        'activities are deleted when the week ends. Disconnecting deletes everything straight away.'),
+      h('p', null, h('strong', null, 'Where: '),
+        "on Cloudflare (Workers and D1), which hosts the app. Cloudflare's own backups of the database expire after 7 days.")),
+    h('footer', { class: 'footer' },
+      h('img', { class: 'powered', src: '/brand/api_logo_pwrdBy_strava_horiz_white.svg', alt: 'Powered by Strava', width: '183', height: '19' }))));
+}
+
+// ---------- Error or offline ----------
+
+function renderError(err) {
+  const offline = isNetworkError(err);
+  show('error', h('main', { class: 'screen center' },
+    h('div', { class: 'card stack center-text' },
+      h('h2', null, offline ? "You're offline" : 'Something went wrong'),
+      h('p', { class: 'muted' }, offline
+        ? 'Connect to the internet, then try again.'
+        : err?.message || 'The server had a problem. Try again in a moment.'),
+      h('button', { class: 'button', type: 'button', onclick: boot }, 'Retry'))));
+}
+
+// ---------- Start ----------
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (state.screen === 'board' && Date.now() - state.boardLoadedAt > STALE_MS) loadBoard();
+});
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => { /* not fatal */ });
+}
+
+boot();
