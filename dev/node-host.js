@@ -130,7 +130,7 @@ export async function startHost({ env, port = 0, hostname = '127.0.0.1', config 
       while (pending.size) await Promise.allSettled([...pending]);
     },
     /** Runs a Cron Trigger, as `wrangler dev --test-scheduled` would. */
-    scheduled: (cron) => runScheduled(cron, env),
+    scheduled: (cron, now) => runScheduled(cron, env, now),
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }

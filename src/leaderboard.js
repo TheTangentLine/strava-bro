@@ -38,6 +38,7 @@ export async function buildLeaderboard(db, { week, sport, viewerId, timeZone }) 
            a.nickname      AS nickname,
            a.share_opt_in  AS shareOptIn,
            a.last_sync_at  AS lastSyncAt,
+           a.target_streak AS streak,
            COALESCE(SUM(act.distance), 0)       AS distance,
            COALESCE(SUM(act.moving_time), 0)    AS movingTime,
            COUNT(act.id)                        AS activities
@@ -60,6 +61,7 @@ export async function buildLeaderboard(db, { week, sport, viewerId, timeZone }) 
     distance: t.distance,
     movingTime: t.movingTime,
     activities: t.activities,
+    streak: t.streak,
   });
 
   const { isYou, ...me } = toEntry(mine);

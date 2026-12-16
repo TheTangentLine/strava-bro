@@ -27,6 +27,7 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 - [ ] Compare secrets with `crypto.timingSafeEqual`
 - [ ] Only you have access to the Cloudflare account. Any `wrangler d1 export` file is private and deleted within 7 days
 - [ ] Never log tokens, codes or cookies
+- [ ] `VAPID_PRIVATE_KEY` is a secret (`wrangler secret put`). Push endpoints only go to Apple, Google, Mozilla or Microsoft push hosts, so a subscription can't make the Worker call arbitrary URLs
 
 ## Privacy: what's stored and who sees it
 
@@ -41,6 +42,9 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 | Rides, swims and other sports, elevation | **No** | — | — |
 | Maps, routes, GPS, heart rate, power, photos | **No** | — | — |
 | "Only You" activities | **No** (not requested) | — | — |
+| Last week's totals and whether you hit the target (`weekly_results`) | Yes, for the Monday recap | Owner. Group sees them only if you shared then **and** share now. | 2 days after the week ends (9 days at most after the activity) |
+| Streak (weeks in a row on target) | A single number, no history | Group, if you share | Until you leave |
+| Push subscription (endpoint and keys from your phone) | Only if you turn notifications on | Server only | Until you turn them off, sign out, or the push service says it's gone |
 
 ## Consent design
 
@@ -53,8 +57,8 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 
 > **What this app keeps:** your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips "Only You" activities.
 >
-> **Who sees what:** if you share, the group sees your weekly totals. Only you see your individual activities.
+> **Who sees what:** if you share, the group sees your weekly totals and streak. Only you see your individual activities.
 >
-> **How long:** activities are deleted when the week ends. Disconnecting deletes everything straight away.
+> **How long:** activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number. Disconnecting deletes everything straight away.
 >
 > **Where:** on Cloudflare (Workers and D1), which hosts the app. Cloudflare's own backups of the database expire after 7 days.

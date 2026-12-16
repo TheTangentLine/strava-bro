@@ -10,6 +10,7 @@ import { createD1 } from '../dev/d1-shim.js';
 import { startHost } from '../dev/node-host.js';
 import { configFor } from '../src/config.js';
 import { currentWeek } from '../src/time.js';
+import { b64url } from '../src/push.js';
 
 const lan = process.argv.includes('--lan');
 const port = Number(process.env.PORT) || 3000;
@@ -19,6 +20,8 @@ const host = lan && lanIp ? lanIp : 'localhost';
 
 const mock = await startMockStrava();
 const d1 = createD1(':memory:');
+// Fresh push keys each run, so the Notifications switch in Settings works in a browser that supports it.
+const vapidKeys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
 const db = d1.raw;
 const env = {
   DB: d1.DB,
@@ -29,6 +32,8 @@ const env = {
   INVITE_CODE: 'demo',
   LEADERBOARD_TZ: process.env.LEADERBOARD_TZ || 'Australia/Brisbane',
   LOG_LEVEL: 'error',
+  VAPID_PUBLIC_KEY: b64url.encode(await crypto.subtle.exportKey('raw', vapidKeys.publicKey)),
+  VAPID_PRIVATE_KEY: (await crypto.subtle.exportKey('jwk', vapidKeys.privateKey)).d,
   STRAVA_OAUTH_BASE: mock.oauthBase,
   STRAVA_API_BASE: mock.apiBase,
 };
@@ -84,6 +89,17 @@ for (const id of [2, 3, 4, 5, 6]) {
   db.prepare("INSERT INTO target_votes (target_id, athlete_id, vote, voted_at) VALUES (?, ?, 'agree', ?)")
     .run(proposal, id, now);
 }
+
+// Last week: a recap card (Sam won) and some target streaks.
+const prevWeek = currentWeek(config.timeZone, week.start - 1);
+const addResult = db.prepare(`
+  INSERT INTO weekly_results (week_start, athlete_id, shared, distance, moving_time, activities, target_metric, target_value, hit)
+  VALUES (?, ?, 1, ?, ?, ?, 'distance', 20000, ?)`);
+for (const [id, km, min, n, streak] of [[2, 27.4, 150, 4, 3], [3, 21.0, 230, 3, 1], [4, 12.5, 90, 2, 0], [5, 22.8, 300, 2, 2], [6, 4.1, 40, 1, 0]]) {
+  addResult.run(prevWeek.start, id, km * 1000, min * 60, n, km >= 20 ? 1 : 0);
+  db.prepare('UPDATE athletes SET target_streak = ? WHERE id = ?').run(streak, id);
+}
+db.prepare("INSERT INTO app_state (key, value) VALUES ('recap_week', ?)").run(String(week.start));
 
 const server = await startHost({ env, port, hostname: lan ? '0.0.0.0' : '127.0.0.1' });
 console.log(`\nDemo running at http://${host}:${port}`);

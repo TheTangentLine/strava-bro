@@ -195,7 +195,8 @@ The self-hosted Node version (Express, `better-sqlite3` in production, systemd) 
     "STRAVA_CLIENT_ID": "",
     "LEADERBOARD_TZ": "Australia/Brisbane",
     "STRAVA_SUBSCRIPTION_ID": "", // fill in after `npm run webhook:create`, then deploy again
-    "RECONCILE_HOURS": "6"
+    "RECONCILE_HOURS": "6",
+    "VAPID_PUBLIC_KEY": "" // optional, from `npm run vapid`
   },
 
   "observability": { "enabled": true } // logs in the Cloudflare dashboard
@@ -210,7 +211,10 @@ Secrets never go in `wrangler.jsonc` or git:
 npx wrangler secret put STRAVA_CLIENT_SECRET
 npx wrangler secret put STRAVA_WEBHOOK_VERIFY_TOKEN   # openssl rand -hex 16
 npx wrangler secret put INVITE_CODE
+npx wrangler secret put VAPID_PRIVATE_KEY           # optional, for push: npm run vapid
 ```
+
+Push notifications are optional. `npm run vapid` prints a key pair: put the public key in `vars` as `VAPID_PUBLIC_KEY` and the private key in the secret. Keep the same pair afterwards, or everyone has to turn notifications on again.
 
 For local development, copy `.dev.vars.example` to `.dev.vars` (gitignored) and fill it in. It sets `BASE_URL=http://localhost:8787`, which overrides the var.
 
@@ -507,6 +511,7 @@ flowchart TB
     P --> P3["Delete pending logins older than 15 min"]
     P --> P4["Delete sessions idle more than 180 days"]
     P --> P5["Delete invite_failures older than 1 hour"]
+    P --> P6["Delete weekly_results 2 days after their week"]
 
     C6(["Cron 0 * * * * (hourly)"]) --> P
     C6 --> R["reconcileSome(budget 35)"]
@@ -518,7 +523,7 @@ flowchart TB
 ```
 
 - Cron times are **UTC**. "Every 15 minutes" and "hourly" don't depend on time zone. The week boundary still comes from `LEADERBOARD_TZ` in `currentWeek()`.
-- `runScheduled(cron, env)` in `src/jobs.js` always purges first. Any cron other than `*/15 * * * *` (`PURGE_CRON`) then runs the catch-up. If you change the first cron in `wrangler.jsonc`, change `PURGE_CRON` too (a unit test checks they match).
+- `runScheduled(cron, env)` in `src/jobs.js` first closes last week if Monday has passed (`closeWeekIfNeeded`: results, streaks, recap push; once per week, claimed in `app_state`), then purges. Any cron other than `*/15 * * * *` (`PURGE_CRON`) then runs the catch-up. If you change the first cron in `wrangler.jsonc`, change `PURGE_CRON` too (a unit test checks they match).
 - An athlete whose tokens no longer work (for example, they revoked access while a webhook was missed) fails every run and stays first in line. That costs one slot per run until a deauthorisation webhook or a new sign-in sorts it out.
 - A cron has no client waiting for it, but it still has the same CPU and subrequest limits.
 - **Webhook gaps** (Strava gave up during an outage) are much rarer than at home, because the Worker is always reachable. The catch-up stays as a safety net and for missed events.
@@ -587,8 +592,9 @@ If strict ordering ever matters, put events on a **Cloudflare Queue** (with a ba
    npx wrangler secret put STRAVA_CLIENT_SECRET
    npx wrangler secret put STRAVA_WEBHOOK_VERIFY_TOKEN
    npx wrangler secret put INVITE_CODE
+   npx wrangler secret put VAPID_PRIVATE_KEY   # optional: push notifications, from `npm run vapid`
    ```
-7. **Set the vars** in `wrangler.jsonc`: `BASE_URL` (your workers.dev URL, no trailing slash), `STRAVA_CLIENT_ID` and `LEADERBOARD_TZ`.
+7. **Set the vars** in `wrangler.jsonc`: `BASE_URL` (your workers.dev URL, no trailing slash), `STRAVA_CLIENT_ID`, `LEADERBOARD_TZ`, and `VAPID_PUBLIC_KEY` if you set up push.
 
 ### 7.2 Strava app
 

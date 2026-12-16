@@ -154,10 +154,24 @@ When the target matches the selected tab and the sport filter is All:
 - People who have reached it get a lime ✓.
 - The podium shows a lime plane at the target's height, and the big number reads "of 20 km target".
 
+### Streaks
+
+A streak counts the weeks in a row you hit the group target. It's updated when the week closes on Monday, and goes back to 0 after a week you miss. A week with no active target doesn't change it.
+
+- The target card shows "🔥 3-week streak. Hit it again to make it 4." (or "Locked in for this week." once you're there).
+- Each standings row shows a lime 🔥N chip after the name, and the hero line adds "· 🔥 N-week streak".
+
+### Last week (recap card)
+
+On Monday, above the target card, a card sums up the week that just ended: "Sam K. won with 27.4 km", your place ("You: 2nd of 5 · 21.3 km"), "3 of 5 hit 20 km. You did ✓" and your streak. **Hide** dismisses it until next Monday (stored in `localStorage` as `recap-hidden`). The server keeps those results for 2 days after the week ends, so the card is gone by Wednesday anyway.
+
+Rules for who appears: winners are only people who shared that week **and** still share now. Someone who doesn't share sees only their own line.
+
 ### 5. Settings
 
 - Edit nickname, toggle sharing, then **Save** (`POST /api/me`)
-- **Sign out** (`POST /api/logout`): this device only
+- **Notifications on this iPhone**: a switch. Turning it on asks for permission (from the tap, as iOS requires), subscribes with the server's VAPID key, saves the subscription (`POST /api/push/subscribe`) and sends a test notification. It explains what to do if the app isn't on the Home Screen, notifications aren't supported, permission was denied, or the server has no VAPID keys.
+- **Sign out** (`POST /api/logout`): this device only. It also removes this device's push subscription.
 - **Disconnect Strava and delete my data** (`POST /api/disconnect`), after a `confirm()` that explains it can't be undone
 - A short privacy note: what's stored, how long it's kept, who sees it
 
@@ -172,7 +186,7 @@ When the target matches the selected tab and the sport filter is All:
 | **Sign-in leaves the app** | Strava's page may open inside the app, in Safari or in the Strava app. The Connecting screen and `/auth/status` handle all three. |
 | **Status bar and notch** | Use `viewport-fit=cover` and pad with `env(safe-area-inset-top)` and `env(safe-area-inset-bottom)`. |
 | **Staying signed in** | The session cookie is set by the server (HttpOnly, `Max-Age` of 180 days). Safari's 7-day cap on script-written storage doesn't apply to it. `localStorage` could be cleared after a long gap, but only preferences live there. |
-| **Push notifications (later)** | Supported for Home Screen web apps on iOS 16.4 and later. Permission must be requested from a user tap. It needs VAPID keys and a library like `web-push` on the backend. Out of scope for v1. |
+| **Push notifications** | Supported for Home Screen web apps on iOS 16.4 and later, not in Safari tabs. `Notification.requestPermission()` must be called directly from a tap. The Worker encrypts and signs pushes itself with Web Crypto (RFC 8291 and 8292), so there's no `web-push` dependency. Two kinds: "Sam K. passed you" (at most once every 3 hours per person) and the Monday recap. |
 
 ### Install hint logic
 

@@ -114,10 +114,9 @@ flowchart TB
 
 ## Later ideas
 
+Done since v1: overtake push notifications, the Monday recap card and push, and target streaks. To stay inside Strava's caching rule, the recap keeps last week's totals only 2 days after the week ends, and a streak is a single counter with no history behind it.
+
 | Idea | Notes |
 |------|-------|
-| Push notification "Sam just overtook you" | Web Push works on iOS 16.4+ Home Screen apps. Needs VAPID keys, the `web-push` package, a subscriptions table and a permission prompt from a tap. |
 | Weekly challenges or custom points | For example 1 point per km run and 1 per 3 km ridden. Compute from the same weekly rows. |
-| "Last week's winner" banner | Careful: anything derived from Strava data is still covered by the 7-day rule. Store only the winner's nickname, and drop it after 7 days. |
-| Streaks | Same caution: you'd need history longer than 7 days, so probably not with Strava data. |
 | More than 10 people | Requires Strava's review, and makes the sharing question more important to settle first. |

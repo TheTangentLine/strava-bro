@@ -395,6 +395,7 @@ function renderBoard() {
     ? [h('div', { class: 'card center' }, h('div', { class: 'spinner', role: 'status', 'aria-label': 'Loading' }))]
     : [
       state.boardError && h('p', { class: 'error card' }, state.boardError),
+      recapCard(b),
       targetCard(b),
       b.sharing ? standings(b) : notSharing(b),
       myActivities(b),
@@ -423,7 +424,8 @@ function standings(b) {
   const mine = ranked.find((e) => e.isYou);
   const podiumCard = h('section', { class: 'card podium' },
     mine && h('div', { class: 'hero-stat' },
-      h('span', { class: 'eyebrow' }, `You \u00b7 ${ordinal(mine.rank)} of ${ranked.length}`),
+      h('span', { class: 'eyebrow' }, `You \u00b7 ${ordinal(mine.rank)} of ${ranked.length}`
+        + (mine.streak > 0 ? ` \u00b7 \u{1F525} ${mine.streak}-week streak` : '')),
       bigNumber(formatMetric(state.metric, mine[state.metric])),
       goal && h('span', { class: 'big-of' }, `of ${formatTarget(state.metric, goal)} target`)),
     podiumHost,
@@ -441,7 +443,8 @@ function standings(b) {
       h('span', { class: 'rank' }, String(e.rank)),
       h('span', { class: 'avatar', vars: { '--hue': String(hueFromKey(e.key)) }, 'aria-hidden': 'true' }, initials(e.nickname)),
       h('span', { class: 'name' }, e.isYou ? 'You' : e.nickname,
-        reached.has(e.key) && h('span', { class: 'hit', title: 'Hit the target' }, '\u2713')),
+        reached.has(e.key) && h('span', { class: 'hit', title: 'Hit the target' }, '\u2713'),
+        e.streak > 0 && h('span', { class: 'streak', title: `Hit the target ${e.streak} weeks in a row` }, `\u{1F525}${e.streak}`)),
       h('span', { class: 'value' }, formatMetric(state.metric, e[state.metric])),
       h('span', {
         class: 'bar',
@@ -463,6 +466,136 @@ function bigNumber(text) {
 function ordinal(n) {
   const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th';
   return `${n}${s}`;
+}
+
+// ---------- Last week ----------
+
+const joinNames = (names) => (names.length <= 1 ? names.join('')
+  : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** The "Last week" card: on the board from Monday until Wednesday, or until you hide it. */
+function recapCard(b) {
+  const r = b.recap;
+  if (!r || (!r.winners.length && !r.you) || store.get('recap-hidden') === r.week.start) return null;
+  const hide = () => {
+    store.set('recap-hidden', r.week.start);
+    renderBoard();
+  };
+  const youWon = r.winners.some((w) => w.isYou);
+  const names = r.winners.map((w) => (w.isYou ? 'You' : w.nickname));
+  const headline = !r.winners.length ? (b.sharing ? 'A quiet week' : 'Your week')
+    : youWon && names.length === 1 ? 'You won!'
+    : `${joinNames(names)} won`;
+  const you = r.you;
+  const youLine = you && (you.rank
+    ? `You: ${ordinal(you.rank)} of ${r.members} \u00b7 ${formatDistance(you.distance)}`
+    : `You: ${formatDistance(you.distance)} \u00b7 ${formatDuration(you.movingTime)}`);
+  const targetLine = r.target && [
+    r.reached !== null ? `${r.reached} of ${r.members} hit ${formatTarget(r.target.metric, r.target.value)}.` : '',
+    you?.hit === true ? 'You did \u2713' : you?.hit === false ? "You didn't this time." : '',
+  ].filter(Boolean).join(' ');
+
+  return h('section', { class: 'card recap stack' },
+    h('div', { class: 'target-head' },
+      h('span', { class: 'eyebrow' }, `Last week \u00b7 ${weekRangeLabel({ ...r.week, timeZone: b.week.timeZone })}`),
+      h('button', { class: 'link small', type: 'button', onclick: hide }, 'Hide')),
+    h('p', { class: 'recap-headline' }, headline,
+      r.winners.length && h('span', { class: 'muted' }, ` with ${formatDistance(r.winners[0].distance)}`)),
+    youLine && h('p', null, youLine),
+    targetLine && h('p', { class: 'muted small' }, targetLine),
+    b.me.streak > 0 && h('p', { class: 'streak-line' }, `\u{1F525} ${b.me.streak}-week streak`));
+}
+
+// ---------- Notifications ----------
+
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+function keyBytes(b64url) {
+  const s = atob(b64url.replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+const sameKey = (a, b) => a && b && a.byteLength === b.byteLength
+  && new Uint8Array(a).every((x, i) => x === new Uint8Array(b)[i]);
+
+/** Removes this device's subscription (here and on the server). Never throws. */
+async function forgetThisDevice({ server = true } = {}) {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    const sub = await reg?.pushManager?.getSubscription();
+    if (!sub) return;
+    if (server) await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
+    await sub.unsubscribe();
+  } catch { /* not fatal */ }
+}
+
+function notificationsCard() {
+  const toggle = h('input', { id: 'notify', type: 'checkbox', disabled: true });
+  const note = h('p', { class: 'muted small' }, 'Checking\u2026');
+  setupNotifications(toggle, note);
+  return h('section', { class: 'card stack' },
+    h('label', { class: 'check', for: 'notify' }, toggle, h('span', null, 'Notifications on this iPhone')),
+    h('p', { class: 'muted small' }, 'When someone passes you this week, and a recap of last week every Monday morning.'),
+    note);
+}
+
+async function setupNotifications(toggle, note) {
+  const say = (text) => { note.textContent = text; };
+  if (!pushSupported()) {
+    return say(isIOS && !isStandalone()
+      ? 'Open the app from your Home Screen to turn these on (iOS 16.4 or later).'
+      : "This browser can't show notifications.");
+  }
+  let info;
+  try {
+    info = await api('/api/push');
+  } catch (err) {
+    if (!err.handled) say("Couldn't check notifications. Try again later.");
+    return;
+  }
+  if (!info.enabled) return say("Notifications aren't set up on the server yet.");
+  const reg = await navigator.serviceWorker.ready;
+  const key = keyBytes(info.publicKey);
+  let sub = await reg.pushManager.getSubscription();
+  const status = () => say(Notification.permission === 'denied'
+    ? 'Blocked. Turn them on in the iPhone Settings app \u203a Notifications \u203a Leaderboard.'
+    : toggle.checked ? 'On.' : 'Off.');
+  toggle.checked = Boolean(sub) && Notification.permission === 'granted';
+  toggle.disabled = Notification.permission === 'denied';
+  status();
+
+  toggle.onchange = async () => {
+    const wanted = toggle.checked;
+    toggle.disabled = true;
+    try {
+      if (wanted) {
+        // iOS only shows the permission prompt straight from a tap, so ask before anything else.
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+          toggle.checked = false;
+          return;
+        }
+        if (sub && !sameKey(sub.options?.applicationServerKey, key)) {
+          await sub.unsubscribe(); // made for an older server key
+          sub = null;
+        }
+        sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+        await api('/api/push/subscribe', { method: 'POST', body: sub.toJSON() });
+        api('/api/push/test', { method: 'POST', body: {} }).catch(() => {});
+      } else if (sub) {
+        await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } });
+        await sub.unsubscribe();
+        sub = null;
+      }
+    } catch (err) {
+      if (err.handled) return;
+      toggle.checked = !wanted;
+      toast(isNetworkError(err) ? "You're offline." : err.message || "Couldn't change notifications.");
+    } finally {
+      toggle.disabled = Notification.permission === 'denied';
+      status();
+    }
+  };
 }
 
 // ---------- Group target ----------
@@ -491,7 +624,9 @@ function targetCard(b) {
       h('div', { class: 'progress', vars: { '--p': `${Math.min(100, (active.you / active.value) * 100).toFixed(1)}%` } }),
       h('p', { class: 'muted small' }, active.you >= active.value
         ? `Done! ${formatMetric(active.metric, active.you)} this week.`
-        : `You: ${formatMetric(active.metric, active.you)}. ${formatMetric(active.metric, active.value - active.you)} to go.`))
+        : `You: ${formatMetric(active.metric, active.you)}. ${formatMetric(active.metric, active.value - active.you)} to go.`),
+      b.me.streak > 0 && h('p', { class: 'streak-line' },
+        `\u{1F525} ${b.me.streak}-week streak. ${active.you >= active.value ? 'Locked in for this week.' : `Hit it again to make it ${b.me.streak + 1}.`}`))
     : h('div', { class: 'target-none' },
       h('span', { class: 'eyebrow' }, 'Weekly target'),
       h('p', { class: 'muted' }, 'No target yet. Set one, and once everyone agrees it shows on the board.'));
@@ -679,6 +814,7 @@ function renderSettings() {
 
   async function signOut() {
     try {
+      await forgetThisDevice(); // the next person on this phone shouldn't get your notifications
       await api('/api/logout', { method: 'POST', body: {} });
     } catch (err) {
       if (err.handled) return;
@@ -699,6 +835,7 @@ function renderSettings() {
       if (err.handled) return;
       return toast(isNetworkError(err) ? "You're offline." : err.message);
     }
+    await forgetThisDevice({ server: false }); // the server already deleted it
     state.me = null;
     state.board = null;
     renderJoin("You're disconnected, and your data has been deleted.");
@@ -715,6 +852,7 @@ function renderSettings() {
       shareControl(share),
       error,
       save),
+    notificationsCard(),
     h('section', { class: 'card stack' },
       h('button', { class: 'button secondary', type: 'button', onclick: signOut }, 'Sign out'),
       h('p', { class: 'muted small' }, 'Signs out on this device only. Your Strava connection and data stay.'),
@@ -724,9 +862,9 @@ function renderSettings() {
       h('p', null, h('strong', null, 'What this app keeps: '),
         "your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips “Only You” activities."),
       h('p', null, h('strong', null, 'Who sees what: '),
-        'if you share, the group sees your weekly totals. Only you see your individual activities.'),
+        'if you share, the group sees your weekly totals and streak. Only you see your individual activities.'),
       h('p', null, h('strong', null, 'How long: '),
-        'activities are deleted when the week ends. Disconnecting deletes everything straight away.'),
+        'activities are deleted when the week ends. Last week\'s totals stay 2 more days for the Monday recap. Your streak is kept as a single number. Disconnecting deletes everything straight away.'),
       h('p', null, h('strong', null, 'Where: '),
         "on Cloudflare (Workers and D1), which hosts the app. Cloudflare's own backups of the database expire after 7 days.")),
     h('footer', { class: 'footer' },
@@ -755,6 +893,10 @@ document.addEventListener('visibilitychange', () => {
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => { /* not fatal */ });
+  // Tapping a notification while the app is open: show the latest board.
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.type === 'refresh' && state.screen === 'board') loadBoard();
+  });
 }
 
 boot();

@@ -26,7 +26,11 @@ function makeRenderer(canvas, { alpha = false } = {}) {
   return renderer;
 }
 
-/** Runs `frame(seconds)` every animation frame, paused while the app is hidden. Returns stop(). */
+/**
+ * Runs `frame(seconds)` every animation frame, paused while the app is hidden.
+ * With Reduce Motion on it doesn't animate: it draws one still frame, and again on redraw().
+ * Returns { stop, redraw }. Call redraw() whenever something on screen changes.
+ */
 function loop(frame) {
   let raf = 0;
   let elapsed = 0;
@@ -43,11 +47,33 @@ function loop(frame) {
     raf = requestAnimationFrame(tick);
   };
   const pause = () => { cancelAnimationFrame(raf); raf = 0; };
-  const onVisibility = () => (document.visibilityState === 'visible' && !reducedMotion.matches ? start() : pause());
-  document.addEventListener('visibilitychange', onVisibility);
-  if (reducedMotion.matches) frame(0);
-  else start();
-  return () => { pause(); document.removeEventListener('visibilitychange', onVisibility); };
+  let queued = 0;
+  const redraw = () => {
+    if (raf || queued) return; // the running loop draws the change anyway
+    queued = requestAnimationFrame(() => {
+      queued = 0;
+      frame(elapsed);
+    });
+  };
+  const update = () => {
+    if (document.visibilityState === 'visible' && !reducedMotion.matches) start();
+    else {
+      pause();
+      redraw();
+    }
+  };
+  document.addEventListener('visibilitychange', update);
+  reducedMotion.addEventListener?.('change', update);
+  update();
+  return {
+    redraw,
+    stop() {
+      pause();
+      cancelAnimationFrame(queued);
+      document.removeEventListener('visibilitychange', update);
+      reducedMotion.removeEventListener?.('change', update);
+    },
+  };
 }
 
 /** A small seeded random generator, so the forest looks the same every visit. */
@@ -260,6 +286,7 @@ export function startBackground(canvas) {
   let progress = null; // 0..1 toward the target, or null (no target: the runner just jogs)
   let shown = 0;
   paintTrail(null);
+  let redraw = () => {}; // set once the loop starts
 
   function resize() {
     const w = window.innerWidth;
@@ -268,12 +295,13 @@ export function startBackground(canvas) {
     camera.aspect = w / h;
     camera.fov = w / h < 0.7 ? 58 : 45;
     camera.updateProjectionMatrix();
+    redraw();
   }
   resize();
   window.addEventListener('resize', resize);
 
   const p = new Vector3();
-  const stop = loop((t) => {
+  const { stop, redraw: redrawFrame } = loop((t) => {
     // The runner eases toward your progress; with no target it jogs the trail on a loop.
     const goal = progress === null ? (t * 0.012) % 1 : Math.max(0.01, progress);
     shown = reducedMotion.matches || progress === null ? goal : MathUtils.lerp(shown, goal, 0.03);
@@ -302,6 +330,7 @@ export function startBackground(canvas) {
     camera.lookAt(look);
     renderer.render(scene, camera);
   });
+  redraw = redrawFrame;
 
   return {
     /** 0..1 toward the weekly target, or null when there's no target. */
@@ -311,6 +340,7 @@ export function startBackground(canvas) {
       if (progress === null && next !== null) shown = 0;
       progress = next;
       paintTrail(progress);
+      redraw();
     },
     dispose() {
       stop();
@@ -411,6 +441,7 @@ export function createPodium(host) {
   group.add(goalPlane);
   let goalHeight = 0;
   let goalTarget = 0;
+  let redraw = () => {}; // set once the loop starts
 
   function resize() {
     const w = host.clientWidth || 300;
@@ -418,6 +449,7 @@ export function createPodium(host) {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    redraw();
   }
   const observer = new ResizeObserver(resize);
   observer.observe(host);
@@ -430,7 +462,7 @@ export function createPodium(host) {
     col.cap.visible = col.target > MIN_H + 0.01;
   }
 
-  const stop = loop((t) => {
+  const { stop, redraw: redrawFrame } = loop((t) => {
     const ease = (from, to) => (reducedMotion.matches ? to : MathUtils.lerp(from, to, 0.08));
     for (const col of columns) {
       col.height = ease(col.height, col.target);
@@ -443,6 +475,7 @@ export function createPodium(host) {
     group.rotation.y = Math.sin(t * 0.35) * 0.22;
     renderer.render(scene, camera);
   });
+  redraw = redrawFrame;
 
   return {
     element: canvas,
@@ -458,6 +491,7 @@ export function createPodium(host) {
       }
       goalPlane.visible = Boolean(target);
       goalTarget = target ? height(target) : 0;
+      redraw();
     },
     dispose() {
       stop();

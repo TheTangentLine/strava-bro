@@ -36,6 +36,10 @@ flowchart LR
 | `POST` | `/api/target` | session | Propose a target (replaces a pending one) |
 | `POST` | `/api/target/vote` | session | Agree to or decline the pending proposal |
 | `POST` | `/api/target/withdraw` | session | Withdraw your pending proposal |
+| `GET` | `/api/push` | session | Whether push is set up, the VAPID public key, and your device count |
+| `POST` | `/api/push/subscribe` | session | Save this device's push subscription |
+| `POST` | `/api/push/unsubscribe` | session | Remove a push subscription |
+| `POST` | `/api/push/test` | session | Send yourself a test notification |
 | `POST` | `/api/logout` | session | End this device's session |
 | `POST` | `/api/disconnect` | session | Revoke Strava access and delete all data |
 | `GET` | `/webhook` | verify token | Strava subscription check |
@@ -151,7 +155,8 @@ All need a valid `sid`. Without one: `401 { "error": "Not signed in" }`.
     "nickname": "Sam K.",
     "distance": 42310.5,
     "movingTime": 15420,
-    "activities": 4
+    "activities": 4,
+    "streak": 3
   },
   "entries": [
     {
@@ -182,9 +187,19 @@ All need a valid `sid`. Without one: `401 { "error": "Not signed in" }`.
       "url": "https://www.strava.com/activities/16290543210"
     }
   ],
-  "lastSyncAt": "2026-12-16T07:12:03.000Z"
+  "lastSyncAt": "2026-12-16T07:12:03.000Z",
+  "recap": {
+    "week": { "start": "2026-12-06T14:00:00.000Z", "end": "2026-12-13T14:00:00.000Z" },
+    "target": { "metric": "distance", "value": 20000 },
+    "members": 5,
+    "reached": 3,
+    "winners": [{ "key": "3f9a1c0b7e21", "nickname": "Sam K.", "isYou": true, "distance": 27400 }],
+    "you": { "distance": 27400, "movingTime": 9120, "activities": 3, "rank": 1, "hit": true }
+  }
 }
 ```
+
+Each entry also has `streak` (weeks in a row on target). `recap` is last week's result, or `null` once it's more than 2 days old. `winners` and the counts only include people who shared that week and still share; `you.rank` is `null` if you didn't share.
 
 Rules:
 
@@ -249,6 +264,24 @@ Body `{}`. Runs a full sync of this week for the caller.
 | 200 | `{ "ok": true, "activities": 4 }` |
 | 429 | `{ "error": "Already up to date.", "retryAfter": 42 }` (synced in the last 60 s) |
 | 502 | `{ "error": "Couldn't reach Strava. Try again in a bit." }` |
+
+### Push notifications
+
+`GET /api/push` → `{ "enabled": true, "publicKey": "BDNt…", "devices": 1 }`. `enabled` is false when `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` is missing; everything else in the app still works.
+
+`POST /api/push/subscribe` takes the browser's `PushSubscription` JSON (`{ endpoint, keys: { p256dh, auth } }`):
+- 503 if push isn't set up, 400 if the subscription is invalid.
+- `endpoint` must be `https` on a known push service (`*.push.apple.com`, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`). This stops a subscription from turning the Worker into a request proxy.
+- `p256dh` must be a 65-byte uncompressed P-256 key and `auth` 16 bytes.
+- Up to 5 devices per person; the oldest is dropped.
+
+`POST /api/push/unsubscribe` `{ endpoint }` removes it. `POST /api/push/test` → `{ ok, delivered }`.
+
+Sending (`src/push.js`): payloads are encrypted with `aes128gcm` (RFC 8291) and signed with a VAPID ES256 JWT (RFC 8292) whose subject is `BASE_URL`. Each send counts against the subrequest budget, and one invocation sends at most 20. A 404 or 410 from the push service deletes the subscription.
+
+When they're sent:
+- **Overtakes** (`src/overtake.js`): after a webhook or manual sync adds distance, anyone sharing whom you just passed this week gets "Kha passed you", unless you already told them in the last 3 hours.
+- **Monday recap** (`src/weekly.js`): see Background jobs.
 
 ### `POST /api/logout`
 
@@ -315,7 +348,9 @@ The Worker sets these on its own responses. Static files get the same three from
 
 There's no long-running server. `src/index.js` exports `fetch` and `scheduled`, and two crons in `wrangler.jsonc` drive the jobs (times in UTC):
 
-1. `*/15 * * * *`: `purge()`.
-2. `0 * * * *`: `purge()`, then `reconcileSome({ budget: 35 })`, which re-syncs athletes not synced for `RECONCILE_HOURS` (6), oldest first, within the subrequest budget.
+1. `*/15 * * * *`: `closeWeekIfNeeded()`, then `purge()`.
+2. `0 * * * *`: `closeWeekIfNeeded()`, `purge()`, then `reconcileSome({ budget: 35 })`, which re-syncs athletes not synced for `RECONCILE_HOURS` (6), oldest first, within the subrequest budget.
+
+`closeWeekIfNeeded()` runs once per week, on the first cron after Monday 00:00 in `LEADERBOARD_TZ`. It claims the week in `app_state` (`recap_week`), so two crons that overlap can't both close it. It writes each member's totals to `weekly_results`, updates streaks, and sends the recap push ("Ann won with 12.0 km. You: 2nd, 6.0 km. 1 of 2 hit 10 km."). The first cron after deploying only records the current week and sends nothing.
 
 `loadConfig(env)` runs on the first request or cron. If settings are missing, every request returns 500 and the log names the missing settings.

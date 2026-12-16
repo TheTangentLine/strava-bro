@@ -11,6 +11,7 @@ import { buildLeaderboard } from './leaderboard.js';
 import { currentWeek } from './time.js';
 import { defaultNickname, cleanNickname } from './names.js';
 import { TargetError } from './targets.js';
+import { cleanSubscription } from './push.js';
 
 const SESSION_MAX_AGE_S = 180 * 24 * 60 * 60;
 const SESSION_TOUCH_MS = 60 * 60 * 1000; // update last_seen_at at most hourly: saves a D1 write per request
@@ -314,7 +315,7 @@ export function createApp() {
   });
 
   app.get('/api/leaderboard', async (c) => {
-    const { db, config, targets } = svc(c);
+    const { db, config, targets, weekly } = svc(c);
     const viewerId = c.get('athleteId');
     const week = currentWeek(config.timeZone);
     const opts = { week, viewerId, timeZone: config.timeZone };
@@ -323,6 +324,7 @@ export function createApp() {
       targets.state(viewerId),
     ]);
     if (!board) return c.json({ error: 'Not signed in' }, 401);
+    const recap = await weekly.recapFor(viewerId, board.sharing);
     if (target.active) {
       // Progress always counts runs and walks together, whatever sport filter is on.
       const all = board.sport === 'all' ? board : await buildLeaderboard(db, { ...opts, sport: 'all' });
@@ -335,7 +337,44 @@ export function createApp() {
         reachedKeys: reached.map((e) => e.key),
       });
     }
-    return c.json({ ...board, target });
+    return c.json({ ...board, target, recap });
+  });
+
+  // ---------- Notifications (Web Push) ----------
+
+  app.get('/api/push', async (c) => {
+    const { push } = svc(c);
+    return c.json({
+      enabled: push.enabled,
+      publicKey: push.publicKey,
+      devices: push.enabled ? await push.devices(c.get('athleteId')) : 0,
+    });
+  });
+
+  app.post('/api/push/subscribe', async (c) => {
+    const { push, config } = svc(c);
+    if (!push.enabled) return c.json({ error: "Notifications aren't set up on this server." }, 503);
+    const sub = cleanSubscription(body(c), config.pushAllowedHosts);
+    if (!sub) return c.json({ error: "That doesn't look like a push subscription." }, 400);
+    await push.subscribe(c.get('athleteId'), sub);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/push/unsubscribe', async (c) => {
+    await svc(c).push.unsubscribe(c.get('athleteId'), body(c).endpoint);
+    return c.json({ ok: true });
+  });
+
+  /** Sends a notification to your own devices, to check they're on. */
+  app.post('/api/push/test', async (c) => {
+    const { push } = svc(c);
+    const reached = await push.notify([c.get('athleteId')], {
+      title: 'Notifications are on',
+      body: "You'll hear when someone passes you, and get a recap every Monday.",
+      tag: 'test',
+      url: '/',
+    }, { ttl: 60 * 60 });
+    return c.json({ ok: true, delivered: reached.length > 0 });
   });
 
   // ---------- Group target ----------
@@ -365,7 +404,7 @@ export function createApp() {
       return c.json({ error: 'Already up to date.', retryAfter: Math.ceil(wait / 1000) }, 429);
     }
     try {
-      const activities = await sync.syncAthlete(athleteId);
+      const activities = await sync.syncAthlete(athleteId, { notify: true });
       return c.json({ ok: true, activities });
     } catch (err) {
       if (err instanceof StravaError) {

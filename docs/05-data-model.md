@@ -132,6 +132,39 @@ CREATE UNIQUE INDEX targets_one_active  ON targets(status) WHERE status = 'activ
 | `invite_failures(at)` | Wrong invite codes, for the 20-per-hour lockout. Purged after an hour. |
 | `app_state(key, value)` | Shared settings such as `strava_blocked_until` after a Strava 429 |
 
+`migrations/0003_recap_streaks_push.sql` adds the weekly recap, streaks and push:
+
+```sql
+ALTER TABLE athletes ADD COLUMN target_streak INTEGER NOT NULL DEFAULT 0;  -- weeks in a row on target
+
+CREATE TABLE weekly_results (             -- last week only, for the Monday recap
+  week_start   INTEGER NOT NULL,          -- epoch ms
+  athlete_id   INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  shared       INTEGER NOT NULL,          -- were they sharing when the week closed?
+  distance     REAL    NOT NULL,
+  moving_time  INTEGER NOT NULL,
+  activities   INTEGER NOT NULL,
+  target_metric TEXT, target_value REAL,  -- the active target, if any
+  hit          INTEGER,                   -- 1, 0, or NULL with no target
+  PRIMARY KEY (week_start, athlete_id)
+);
+
+CREATE TABLE push_subscriptions (         -- one row per device with notifications on
+  endpoint   TEXT PRIMARY KEY,
+  athlete_id INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+
+CREATE TABLE overtake_notices (           -- throttle: when athlete_id was last told by_id passed them
+  athlete_id INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  by_id      INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  at         INTEGER NOT NULL,
+  PRIMARY KEY (athlete_id, by_id)
+);
+```
+
+`app_state` also holds `recap_week`: the start of the last week that was closed.
+
 ## Mapping Strava fields to columns
 
 | Column | Strava field (`SummaryActivity` / `DetailedActivity`) | Notes |
@@ -153,6 +186,10 @@ Skip any activity where `private === true` or `visibility === 'only_me'`, and an
 | Athlete row and tokens | The person disconnects, or revokes in Strava | `/api/disconnect`, deauth webhook |
 | Sessions | 180 days without use, sign out, or disconnect | `purge()`, `/api/logout`, cascade |
 | Pending logins | 15 minutes, or collected | `purge()`, `/auth/status`, callback |
+| Weekly results | 2 days after their week ends | `purge()`, disconnect cascade |
+| Streak counter | The person disconnects | Disconnect deletes the athlete row |
+| Push subscriptions | Turned off, sign out, disconnect, or the push service returns 404/410 | `/api/push/unsubscribe`, cascade, `push.notify()` |
+| Overtake notices | The person disconnects (one row per pair, overwritten) | Cascade |
 
 ## Key queries
 

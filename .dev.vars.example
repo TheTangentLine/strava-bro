@@ -5,3 +5,6 @@ STRAVA_CLIENT_ID=12345
 STRAVA_CLIENT_SECRET=from-strava.com/settings/api
 STRAVA_WEBHOOK_VERIFY_TOKEN=run-openssl-rand-hex-16
 INVITE_CODE=blue-otter-42
+# Optional: push notifications. Generate with `npm run vapid -- --env`.
+# VAPID_PUBLIC_KEY=
+# VAPID_PRIVATE_KEY=

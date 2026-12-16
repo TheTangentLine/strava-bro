@@ -6,6 +6,9 @@ import { createDb } from './db.js';
 import { createStrava } from './strava.js';
 import { createSync } from './sync.js';
 import { createTargets } from './targets.js';
+import { createPush } from './push.js';
+import { createOvertakes } from './overtake.js';
+import { createWeekly } from './weekly.js';
 
 /** Free plan: 50 subrequests (fetch + D1) per invocation. Warn when getting close. */
 export const SUBREQUEST_LIMIT = 50;
@@ -15,10 +18,13 @@ export function createServices(env) {
   const log = makeLog(config.logLevel);
   const db = createDb(env.DB, { used: 0 });
   const strava = createStrava({ config, db, log });
-  const sync = createSync({ config, db, strava, log });
+  const push = createPush({ config, db, log });
+  const overtakes = createOvertakes({ db, push, log });
+  const sync = createSync({ config, db, strava, overtakes, log });
   const targets = createTargets(db);
+  const weekly = createWeekly({ config, db, push, log });
   return {
-    config, log, db, strava, sync, targets,
+    config, log, db, strava, push, sync, targets, weekly,
     /** Logs a warning if this invocation came close to the subrequest limit. */
     checkBudget(label) {
       if (db.budget.used >= SUBREQUEST_LIMIT * 0.8) {

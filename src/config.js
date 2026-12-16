@@ -67,6 +67,12 @@ export function loadConfig(env = {}) {
     timeZone,
     reconcileHours,
     logLevel: str('LOG_LEVEL') || 'info',
+    // Web Push. Notifications are off until both keys are set (npm run vapid makes them).
+    vapid: str('VAPID_PUBLIC_KEY') && str('VAPID_PRIVATE_KEY')
+      ? { publicKey: str('VAPID_PUBLIC_KEY'), privateKey: str('VAPID_PRIVATE_KEY'), subject: str('VAPID_SUBJECT') || baseUrl }
+      : null,
+    // Tests only: push endpoints on these hosts are accepted besides the real push services.
+    pushAllowedHosts: str('PUSH_ALLOWED_HOSTS').split(',').map((h) => h.trim()).filter(Boolean),
     // Only the tests and the demo change these, to point at the mock Strava server.
     stravaOAuthBase: (str('STRAVA_OAUTH_BASE') || 'https://www.strava.com/oauth').replace(/\/+$/, ''),
     stravaApiBase: (str('STRAVA_API_BASE') || 'https://www.strava.com/api/v3').replace(/\/+$/, ''),

@@ -5,6 +5,8 @@
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"], // node:crypto for hashing and random tokens
+  "workers_dev": true,   // serve on <name>.<subdomain>.workers.dev
+  "preview_urls": false, // no extra public URL per uploaded version
 
   // public/ is served straight from Cloudflare's edge. Only these paths run the Worker
   // first; anything else runs it only when there's no file.
@@ -18,7 +20,7 @@
       "binding": "DB",
       "database_name": "leaderboard",
       // Paste the id `npx wrangler d1 create leaderboard` prints. Local dev works without it.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "91f2f518-1d4b-43e0-a2cc-50f980fbb558",
       "migrations_dir": "migrations"
     }
   ],
@@ -32,11 +34,12 @@
   // Not secret. Secrets (STRAVA_CLIENT_SECRET, STRAVA_WEBHOOK_VERIFY_TOKEN, INVITE_CODE)
   // go in with `npx wrangler secret put`, and in .dev.vars for local development.
   "vars": {
-    "BASE_URL": "https://weekly-leaderboard.example.workers.dev",
-    "STRAVA_CLIENT_ID": "",
+    "BASE_URL": "https://weekly-leaderboard.khatruong06.workers.dev",
+    "STRAVA_CLIENT_ID": "308327",
     "LEADERBOARD_TZ": "Australia/Brisbane",
-    "STRAVA_SUBSCRIPTION_ID": "", // fill in after `npm run webhook:create`, then deploy again
-    "RECONCILE_HOURS": "6"
+    "STRAVA_SUBSCRIPTION_ID": "399432", // fill in after `npm run webhook:create`, then deploy again
+    "RECONCILE_HOURS": "6",
+    "VAPID_PUBLIC_KEY": "BDNtjASyKystqgmz1TlmnmbVCcfJPM7B8ZtBbDxn1b8H72Ac-5Tr6WLlbFaDK2kQ2UmpLzZf-2d58249sBpZc8Y"
   },
 
   "observability": { "enabled": true } // logs in the Cloudflare dashboard
