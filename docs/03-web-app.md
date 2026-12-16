@@ -1,0 +1,322 @@
+# 3. Home Screen web app
+
+The frontend is a small website served by your backend from `public/`. Friends open it in Safari once, add it to the Home Screen, and from then on it opens full screen with its own icon, like any other app.
+
+## Files
+
+| File | Purpose |
+|------|---------|
+| `index.html` | One page: meta tags, manifest link, an empty `<div id="app">`, and the script |
+| `app.js` | All screens and logic (ES module, no framework, no build step) |
+| `styles.css` | Styles, dark theme, iPhone safe areas |
+| `manifest.webmanifest` | Name, icons, colours, `display: standalone` |
+| `sw.js` | Service worker: caches the app shell so it opens quickly and works offline |
+| `icons/` | `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png` (180 × 180) |
+| `brand/` | The official "Connect with Strava" button and "Powered by Strava" logo, unmodified |
+
+## Screens and how the app moves between them
+
+```mermaid
+stateDiagram-v2
+    state "Checking session" as Boot
+    state "Join" as Join
+    state "Connecting" as Connecting
+    state "Choose name and sharing" as Onboard
+    state "Leaderboard" as Board
+    state "Settings" as Settings
+    state "Error or offline" as Err
+
+    [*] --> Boot
+    Boot --> Join : GET /api/me is 401, no sign-in in progress
+    Boot --> Connecting : 401, but a sign-in started in the last 15 min
+    Boot --> Onboard : signed in, onboarded false
+    Boot --> Board : signed in, onboarded true
+    Boot --> Err : network error
+
+    Join --> Connecting : POST /auth/start ok, open Strava
+    Connecting --> Boot : /auth/status says done
+    Connecting --> Join : expired, or Start again tapped
+
+    Onboard --> Board : POST /api/me saved
+
+    Board --> Board : change metric or sport, Refresh
+    Board --> Settings : gear button
+    Board --> Join : any call returns 401
+
+    Settings --> Board : Save or Back
+    Settings --> Join : Sign out, or Disconnect
+
+    Err --> Boot : Retry
+```
+
+### 1. Join
+
+- App name and a one-line description
+- **Install hint** if the app is in Safari rather than opened from the Home Screen (see [iPhone specifics](#iphone-specifics))
+- **Invite code** field, labelled "only needed the first time". The last code used is kept in `localStorage`.
+- **Connect with Strava** button, using the official image from `brand/`, which is required by Strava's brand guidelines
+- An area for errors ("That invite code isn't right.")
+
+On tap: `POST /auth/start` → save `connectingAt = Date.now()` in `localStorage` → `location.href = url`.
+
+### 2. Connecting
+
+- "Finish in Strava. If it opened somewhere else, come back here when you're done."
+- A spinner and a **Start again** button
+- Polls `GET /auth/status` every 2 seconds while the page is visible, and right away on `visibilitychange`:
+  - `pending`: keep waiting
+  - `done`: clear `connectingAt` and re-run boot
+  - `expired` or `none`: clear `connectingAt` and show Join with "That sign-in didn't finish. Try again."
+- Stop polling when leaving this screen.
+
+```js
+async function pollStatus() {
+  const { status } = await api('/auth/status');
+  if (status === 'done') { localStorage.removeItem('connectingAt'); return boot(); }
+  if (status === 'expired' || status === 'none') {
+    localStorage.removeItem('connectingAt');
+    return renderJoin("That sign-in didn't finish. Try again.");
+  }
+}
+const timer = setInterval(() => document.visibilityState === 'visible' && pollStatus(), 2000);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && pollStatus());
+```
+
+### 3. Choose name and sharing (onboarding)
+
+- **Name on the leaderboard** (1 to 24 characters), prefilled with Strava first name and last initial ("Sam K.")
+- **Checkbox, off by default:** "Show my weekly totals to the group"
+  - Explanation: "Your run and walk distance, moving time and number of activities for this week. No maps, routes, heart rate or activity details. You can turn this off any time."
+- **Save** → `POST /api/me` → Leaderboard
+- Note: "If you don't share, you'll only see your own totals."
+
+### 4. Leaderboard
+
+```text
+┌───────────────────────────────────────┐
+│ This week          15–21 Dec   ↻  ⚙   │
+│ [     Distance     ][      Time      ]│
+│ (All)(Run)(Walk)                       │
+├───────────────────────────────────────┤
+│ 1  (SK) Sam K.             42.3 km     │
+│    ████████████████████████            │
+│ 2  (JL) You                38.1 km     │
+│    █████████████████████               │
+│ 3  (AT) Alex T.            20.4 km     │
+│    ███████████                         │
+│ …                                       │
+├───────────────────────────────────────┤
+│ You're 4.2 km behind Sam K.            │
+├───────────────────────────────────────┤
+│ Your activities                        │
+│ Tue  Morning Run   8.2 km  View on Strava│
+│ Sat  Lunch Walk    3.1 km  View on Strava│
+├───────────────────────────────────────┤
+│ Resets Monday 12:00 am · Updated 2 min ago│
+│ [Powered by Strava logo]               │
+└───────────────────────────────────────┘
+```
+
+| Element | Behaviour |
+|---------|-----------|
+| Metric tabs | `distance`, `movingTime`. Sorted on the client, highest first, ties by name. Saved in `localStorage`. |
+| Sport chips | `all` (runs and walks together), `run`, `walk`, sent as `?sport=`. Saved in `localStorage`. |
+| Rows | Rank, initials avatar (colour from the entry's `key`), nickname, value, and a bar at value ÷ leader's value |
+| "You" | Your row is highlighted, with the label "You" |
+| Gap line | "You're 4.2 km behind Sam K.", "Leading by 3.1 km", or "Tied with Alex T." |
+| Not sharing | Instead of the list: "You're not sharing, so you only see your own totals." plus your totals and a **Join the leaderboard** button that opens Settings |
+| Empty week | "No activities yet this week. First one out the door takes the lead." |
+| Your activities | Only your own, with a **View on Strava** link for each (that exact text, styled as a link, per Strava's brand guidelines) |
+| Footer | Reset time, "Updated x ago" (from `lastSyncAt`), and the official "Powered by Strava" logo |
+| Refresh ↻ | `POST /api/sync`. On 429, show "Already up to date." Then reload the board. |
+
+**Formatting** (with the device locale):
+
+| Metric | Example | Rule |
+|--------|---------|------|
+| Distance | `42.3 km` | metres ÷ 1000, 1 decimal place |
+| Moving time | `5h 07m`, `48m` | from seconds. Round to minutes first, then split into hours. |
+
+### Group target
+
+A card at the top of the leaderboard.
+
+| State | Shows |
+|-------|-------|
+| No target | "No target yet" and **Set a target** |
+| Active | "Weekly target · 20 km each", "2 of 6 there", your progress bar, and **Change the target** |
+| Pending proposal | Who proposed what, a chip for each person sharing with ✓ or …, "Waiting for 1 more", and **Agree** / **Decline** (or **Withdraw** for the proposer). Decline asks to confirm, because it cancels the proposal for everyone. |
+
+**Set or change the target** opens its own screen: Distance or Time, a number (km or hours) with quick picks, and **Propose to the group**.
+
+When the target matches the selected tab and the sport filter is All:
+- Each row's bar has a marker at the target, and bars are scaled so the marker fits.
+- People who have reached it get a lime ✓.
+- The podium shows a lime plane at the target's height, and the big number reads "of 20 km target".
+
+### 5. Settings
+
+- Edit nickname, toggle sharing, then **Save** (`POST /api/me`)
+- **Sign out** (`POST /api/logout`): this device only
+- **Disconnect Strava and delete my data** (`POST /api/disconnect`), after a `confirm()` that explains it can't be undone
+- A short privacy note: what's stored, how long it's kept, who sees it
+
+## iPhone specifics
+
+| Topic | What to know and do |
+|-------|---------------------|
+| **Installing** | iOS has no install-prompt API. Show a hint: "Tap Share, then Add to Home Screen." Since iOS 26, a site added to the Home Screen opens as a web app by default. |
+| **Separate storage** | A Home Screen web app has its own cookies and `localStorage`, separate from Safari's. Tell friends to **add to Home Screen first, then sign in from the Home Screen app**. Signing in from Safari doesn't carry over. |
+| **Detecting standalone mode** | `navigator.standalone === true \|\| matchMedia('(display-mode: standalone)').matches` |
+| **Detecting iOS** | `/iPhone\|iPad\|iPod/.test(navigator.userAgent) \|\| (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)` |
+| **Sign-in leaves the app** | Strava's page may open inside the app, in Safari or in the Strava app. The Connecting screen and `/auth/status` handle all three. |
+| **Status bar and notch** | Use `viewport-fit=cover` and pad with `env(safe-area-inset-top)` and `env(safe-area-inset-bottom)`. |
+| **Staying signed in** | The session cookie is set by the server (HttpOnly, `Max-Age` of 180 days). Safari's 7-day cap on script-written storage doesn't apply to it. `localStorage` could be cleared after a long gap, but only preferences live there. |
+| **Push notifications (later)** | Supported for Home Screen web apps on iOS 16.4 and later. Permission must be requested from a user tap. It needs VAPID keys and a library like `web-push` on the backend. Out of scope for v1. |
+
+### Install hint logic
+
+```js
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = navigator.standalone === true ||
+  matchMedia('(display-mode: standalone)').matches;
+const showInstallHint = isIOS && !isStandalone && !localStorage.getItem('hideInstallHint');
+```
+
+## `index.html` head
+
+```html
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1116">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Leaderboard">
+<title>Weekly Leaderboard</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="icon" href="/icons/icon-192.png" type="image/png">
+<link rel="stylesheet" href="/styles.css">
+<script type="module" src="/app.js"></script>
+```
+
+## `manifest.webmanifest`
+
+```json
+{
+  "name": "Weekly Leaderboard",
+  "short_name": "Leaderboard",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0e1116",
+  "theme_color": "#0e1116",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
+```
+
+**Icons:** design your own. Strava's guidelines forbid using any part of a Strava logo as your app icon. The `apple-touch-icon.png` should be a full-bleed square with no transparency, because iOS rounds the corners itself.
+
+## Service worker
+
+Its job is a fast start and an offline fallback. It never caches API data.
+
+```mermaid
+flowchart TB
+    REQ["fetch event"] --> M{"GET, same origin?"}
+    M -- "no" --> PASS["Let the browser handle it"]
+    M -- "yes" --> P{"Path starts with<br/>/api/, /auth/ or /webhook?"}
+    P -- "yes" --> PASS
+    P -- "no" --> NET["Try the network"]
+    NET -- "ok" --> SAVE["Save a copy in the cache, return the response"]
+    NET -- "offline" --> CACHE{"In the cache?"}
+    CACHE -- "yes" --> HIT["Return the cached copy"]
+    CACHE -- "no" --> SHELL["Return cached /"]
+```
+
+```js
+const CACHE = 'leaderboard-v1'; // bump on every deploy that changes public/
+const SHELL = ['/', '/app.js', '/styles.css', '/manifest.webmanifest',
+               '/icons/icon-192.png', '/icons/apple-touch-icon.png'];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys()
+    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+
+self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (/^\/(api|auth|webhook)(\/|$)/.test(url.pathname)) return;
+  e.respondWith(
+    fetch(e.request)
+      .then((res) => {
+        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
+        return res;
+      })
+      .catch(() => caches.match(e.request).then((hit) => hit || caches.match('/'))),
+  );
+});
+```
+
+Register it from `app.js` with `navigator.serviceWorker.register('/sw.js')`. The backend should serve `sw.js` with `Cache-Control: no-cache` so updates are picked up.
+
+## How `app.js` is put together
+
+- **State:** one plain object `{ me, board, metric, sport }`. Every change calls `render()` for the current screen.
+- **DOM building:** a tiny `h(tag, props, ...children)` helper that uses `document.createElement` and `textContent`. **Never use `innerHTML` with server data**, because nicknames are typed by users. That plus the CSP (`script-src 'self'`) blocks XSS.
+- **Dynamic styles:** set CSS custom properties with `el.style.setProperty('--w', '62%')` rather than `style="…"` attributes. The CSP's `style-src 'self'` blocks inline style attributes, but CSSOM changes from script are allowed.
+- **API wrapper:**
+
+```js
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(path, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => null);
+  if (res.status === 401 && !path.startsWith('/auth/')) { renderJoin(); throw new Error('signed out'); }
+  if (!res.ok) throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), { status: res.status });
+  return data;
+}
+```
+
+Every `POST` sends JSON, even an empty `{}`, because the backend rejects other content types (that's its CSRF protection).
+
+## What `localStorage` holds
+
+| Key | Value | Why |
+|-----|-------|-----|
+| `metric` | `distance` and so on | Remember the chosen tab |
+| `sport` | `all` and so on | Remember the chosen chip |
+| `inviteCode` | last code typed | Prefill on re-join |
+| `connectingAt` | timestamp | Know to show Connecting after Strava |
+| `hideInstallHint` | `1` | User dismissed the hint |
+
+Nothing sensitive goes in `localStorage`. The session lives in an HttpOnly cookie that JavaScript can't read.
+
+## Look and feel
+
+- **Grey liquid glass.** Cards, tabs, chips and buttons are frosted glass: translucent grey (`rgb(120 120 128 / 0.16)`), `backdrop-filter: blur(28px) saturate(170%)`, a hairline white edge and a highlight along the top. Background `#1c1c1e` to `#0f0f10`, text `#f5f5f7`, secondary text at 60% opacity. Primary buttons are white-to-silver pills. "You" is marked with a pale blue tint. Strava's orange appears only on "View on Strava" links and the official button.
+- **3D with three.js** (`public/scene.js`, loaded lazily, so the app works without WebGL):
+  - A fixed background of a grey low-poly valley: pine trees, mountains with snowy tops, and a waterfall with mist. A trail winds through it to a lime finish flag. A glowing runner sits on the trail at your progress toward the weekly target, and the trail is lime up to that point. With no target, the runner jogs the trail on a loop. Scrolling the page walks the camera a little way down the trail.
+  - A glass podium above the standings for the top three. Column heights follow the chosen metric and animate when it changes. Your column is tinted.
+  - Rendering pauses while the app is hidden, and is static when `prefers-reduced-motion` is set.
+  - three.js is served from `public/vendor/three.js`, a minified bundle of only the parts used (`npm run vendor:three`), because the CSP allows scripts from `'self'` only.
+- **Apple's system font** (`-apple-system`), which is SF Pro on iPhone. SF Pro's licence only allows it on Apple platforms, so it isn't bundled. Other devices fall back to their system font. Use `font-variant-numeric: tabular-nums` so numbers line up.
+- iOS-style switch for the sharing toggle, large tap targets (44 px or more), `max-width: 560px` centred, and safe-area padding.
+- Respect `prefers-reduced-motion` for any animation.

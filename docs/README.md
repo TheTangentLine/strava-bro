@@ -1,0 +1,75 @@
+# Weekly Leaderboard: design docs
+
+A private weekly leaderboard for a group of friends who all use Strava and iPhones.
+
+- **Frontend:** a web app your friends add to their iPhone Home Screen. No App Store, no Mac, no fees.
+- **Backend:** a Cloudflare Worker with a D1 (SQLite) database, on the free plan. Always on, HTTPS built in, nothing to run at home.
+- **Data:** pulled from the Strava API with each friend's permission. Only this week's totals are shared, and only by people who opt in.
+
+> **About the name:** Strava's brand guidelines don't allow "Strava" in your app's name. "Weekly Leaderboard" is a placeholder, so pick your own.
+
+## At a glance
+
+```mermaid
+flowchart LR
+    P["Friends' iPhones<br/>Home Screen web app"] <--> B["Cloudflare Worker<br/>static files + API"]
+    B <--> D[("D1 database")]
+    B -- "API calls" --> S["Strava"]
+    S -- "webhooks" --> B
+    P -. "sign in" .-> S
+```
+
+## The docs
+
+| # | Doc | What's in it |
+|---|-----|--------------|
+| 1 | [Architecture](docs/01-architecture.md) | Components, backend modules, repo layout, tech choices and the reasons for them |
+| 2 | [Flows](docs/02-flows.md) | Sequence diagrams: joining, uploading an activity, viewing, background jobs, leaving |
+| 3 | [Home Screen web app](docs/03-web-app.md) | Screens, state machine, iPhone quirks, manifest, service worker, UI details |
+| 4 | [Backend API](docs/04-backend-api.md) | Every route with request and response shapes, errors, middleware |
+| 5 | [Data model](docs/05-data-model.md) | SQLite schema, ER diagram, retention rules, key queries |
+| 6 | [Strava integration](docs/06-strava-integration.md) | App setup, OAuth, tokens, webhooks, rate limits, API terms and brand rules |
+| 7 | [Deployment (Ubuntu)](docs/07-deployment.md) | The earlier self-hosted Node version: Ubuntu, tunnel, systemd. Superseded by doc 11. |
+| 8 | [Security and privacy](docs/08-security-and-privacy.md) | Sessions, CSRF, XSS, secrets, invite code, data minimisation |
+| 9 | [Testing](docs/09-testing.md) | Mock Strava server, test cases, manual iPhone checklist |
+| 10 | [Build plan](docs/10-build-plan.md) | Milestones in order, with a checklist for each |
+| 11 | [Cloudflare Workers + D1](docs/11-cloudflare-workers.md) | **How it's hosted and deployed**: architecture, free-plan limits, each module on Workers, D1 migrations, crons, deploy steps, tests |
+
+## Reading order
+
+If you're about to build it, read **Architecture**, then **Flows**, then **Build plan**. Use the rest as reference while you work.
+
+## Key facts
+
+| Thing | Value |
+|-------|-------|
+| Group size | 6 people (Strava lets you self-upgrade to 10 athletes, no review needed) |
+| Week | Monday 00:00 to Monday 00:00 in `Australia/Brisbane` (configurable) |
+| Strava scope requested | `activity:read` only |
+| Data kept | This week's activities, and only the fields the leaderboard needs |
+| Longest Strava data is cached | 7 days (Strava API Policy) |
+| Strava read limit after upgrading to 10 athletes | 200 requests per 15 min, 2,000 per day |
+| Expected usage | Roughly 100 requests a day for 6 people |
+
+## Before you start
+
+- [ ] A Strava API application created at <https://www.strava.com/settings/api>
+- [ ] Athlete capacity upgraded from 1 to 10 in the Strava API settings dashboard
+- [ ] Node.js 22 or newer on your Ubuntu machine
+- [ ] A public HTTPS hostname: Tailscale Funnel (free, no domain needed) or Cloudflare Tunnel (needs a domain on Cloudflare)
+- [ ] Official "Connect with Strava" button and "Powered by Strava" logo downloaded from <https://developers.strava.com/downloads/>
+
+## A note on Strava's terms
+
+Strava's API Policy (section 2.3) says one user's Strava data should only be shown to that user. A shared leaderboard is a grey area. This design narrows the risk:
+
+- Sharing is opt-in and off by default.
+- Only weekly totals are shared.
+- The group is closed and invite-only.
+- Data is purged weekly.
+
+It doesn't remove the risk, though. Before you rely on it, email <developers@strava.com> describing the app, and get a yes in writing. See [Strava integration: terms](docs/06-strava-integration.md#7-api-terms-and-how-this-design-fits).
+
+## Viewing the diagrams
+
+The diagrams are [Mermaid](https://mermaid.js.org/) code blocks. They render automatically on GitHub, GitLab and in VS Code's Markdown preview (with the "Markdown Preview Mermaid Support" extension). You can also paste one into <https://mermaid.live>.

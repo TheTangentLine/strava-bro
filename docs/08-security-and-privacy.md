@@ -1,0 +1,60 @@
+# 8. Security and privacy
+
+It's a small app for friends, but it holds their Strava tokens. These are the measures that matter, and why.
+
+## Threats and how they're handled
+
+| Threat | Mitigation |
+|--------|------------|
+| Someone finds the URL and joins | Invite code required for first sign-in. 20 wrong attempts in an hour locks `/auth/start` for that hour. Strava's 10-athlete cap is a backstop. |
+| Stolen client secret | A Worker secret on Cloudflare (encrypted, can't be read back), and `.dev.vars` locally (gitignored). Never sent to the browser, never in `wrangler.jsonc`. |
+| Stolen session cookie | `HttpOnly` (JavaScript can't read it), `Secure`, `SameSite=Lax`. Stored as a SHA-256 hash in the DB, so a DB leak doesn't hand out live sessions. |
+| CSRF (another site making requests as you) | `SameSite=Lax` cookies, and every `POST` must be `application/json`. Browsers can't send that cross-site without a CORS preflight, and the server never approves one. |
+| XSS through nicknames or activity names | The frontend builds DOM with `textContent`, never `innerHTML`, for server data. CSP `script-src 'self'` blocks injected scripts. Callback pages escape everything. |
+| OAuth CSRF or login mix-up | Random `state` per sign-in, checked on callback, expires after 15 minutes |
+| Hijacking a sign-in from a leaked callback URL | The session is only given to whoever holds the separate `claim` cookie (`pl`), which never appears in a URL |
+| Fake webhook events | The subscription is set up with a secret `verify_token`. Events with the wrong `subscription_id` are dropped. Events only trigger fetches from Strava with stored tokens, so a fake event can't inject data, only cause an extra API call. |
+| Direct access to the backend | There's no server to reach: the Worker is public HTTPS by design, and every route checks the invite code, session or webhook subscription. D1 is reachable only through the Worker's binding. |
+| Leaking Strava athlete IDs to friends | The board uses a hashed `key`, not the athlete ID |
+| Stale tokens after someone leaves | Disconnect revokes at Strava and deletes the row. The deauth webhook does the same. |
+| A big request body as DoS | JSON bodies capped at 10 kB (20 kB for webhooks) |
+
+## Secrets checklist
+
+- [ ] `.dev.vars` is in `.gitignore`; production secrets are set with `wrangler secret put`, never in `wrangler.jsonc` (a unit test checks `vars`)
+- [ ] `STRAVA_WEBHOOK_VERIFY_TOKEN` and `INVITE_CODE` are random and not reused
+- [ ] Session tokens and claims come from `crypto.randomBytes(32)`, never `Math.random()`
+- [ ] Compare secrets with `crypto.timingSafeEqual`
+- [ ] Only you have access to the Cloudflare account. Any `wrangler d1 export` file is private and deleted within 7 days
+- [ ] Never log tokens, codes or cookies
+
+## Privacy: what's stored and who sees it
+
+| Data | Stored? | Who can see it | How long |
+|------|---------|----------------|----------|
+| Strava athlete ID | Yes | Nobody in the app (internal key only) | Until they leave |
+| Strava first name and last initial | Only as the default nickname, which they can change | Group, if they opt in | Until they leave |
+| Profile photo, email, location | **No** | — | — |
+| Access and refresh tokens | Yes | Server only | Until they leave |
+| Run and walk sport type, start time, distance, moving time | Yes, this week only | Owner. **Weekly totals only** to the group if they opt in. | Until the week ends, 7 days at most |
+| Activity name | Yes, this week only | **Owner only** | Same as above |
+| Rides, swims and other sports, elevation | **No** | — | — |
+| Maps, routes, GPS, heart rate, power, photos | **No** | — | — |
+| "Only You" activities | **No** (not requested) | — | — |
+
+## Consent design
+
+- Sharing is **off by default**. The onboarding checkbox says exactly what's shared.
+- People who don't share see only their own totals, not anyone else's.
+- Sharing can be switched off any time in Settings, and takes effect on the next load.
+- **Disconnect** deletes everything immediately and revokes Strava access.
+
+## Privacy note for the Settings screen
+
+> **What this app keeps:** your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips "Only You" activities.
+>
+> **Who sees what:** if you share, the group sees your weekly totals. Only you see your individual activities.
+>
+> **How long:** activities are deleted when the week ends. Disconnecting deletes everything straight away.
+>
+> **Where:** on Cloudflare (Workers and D1), which hosts the app. Cloudflare's own backups of the database expire after 7 days.

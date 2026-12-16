@@ -1,0 +1,224 @@
+# 5. Data model
+
+One Cloudflare D1 database (SQLite), bound to the Worker as `DB`. The schema is in `migrations/` (`0001_init.sql`, `0002_worker_state.sql`), applied with `npm run db:migrate:local` or `npm run db:migrate:remote`. D1 runs in WAL mode and enforces foreign keys. The tests and the demo use the same migrations on a local SQLite file through `dev/d1-shim.js`.
+
+## Entity relationships
+
+```mermaid
+erDiagram
+    ATHLETES ||--o{ ACTIVITIES : "records"
+    ATHLETES ||--o{ SESSIONS : "signs in with"
+    ATHLETES |o--o{ PENDING_LOGINS : "completes"
+
+    ATHLETES {
+        INTEGER id PK "Strava athlete id"
+        TEXT nickname "shown on the board, 1 to 24 chars"
+        INTEGER share_opt_in "0 or 1, default 0"
+        INTEGER onboarded "0 or 1"
+        TEXT access_token "about 6 h"
+        TEXT refresh_token "replace whenever Strava sends a new one"
+        INTEGER expires_at "epoch seconds"
+        INTEGER last_sync_at "epoch ms"
+        INTEGER created_at "epoch ms"
+    }
+
+    ACTIVITIES {
+        INTEGER id PK "Strava activity id"
+        INTEGER athlete_id FK "ON DELETE CASCADE"
+        TEXT name "only shown to the owner"
+        TEXT sport_type "Run, TrailRun, VirtualRun, Walk or Hike"
+        INTEGER start_date "epoch ms UTC"
+        REAL distance "metres"
+        INTEGER moving_time "seconds"
+        INTEGER fetched_at "epoch ms, for the 7-day cap"
+    }
+
+    SESSIONS {
+        TEXT token_hash PK "sha256 of the sid cookie"
+        INTEGER athlete_id FK "ON DELETE CASCADE"
+        INTEGER created_at "epoch ms"
+        INTEGER last_seen_at "epoch ms"
+    }
+
+    PENDING_LOGINS {
+        TEXT state_hash PK "sha256 of OAuth state"
+        TEXT claim_hash UK "sha256 of the pl cookie"
+        INTEGER invited "1 if a valid invite code was given"
+        INTEGER athlete_id "set when the callback completes"
+        INTEGER created_at "epoch ms, expires after 15 min"
+    }
+```
+
+## Schema
+
+```sql
+-- migrations/0001_init.sql (D1 runs in WAL mode with foreign keys on; no PRAGMAs needed)
+
+CREATE TABLE IF NOT EXISTS athletes (
+  id             INTEGER PRIMARY KEY,          -- Strava athlete id
+  nickname       TEXT    NOT NULL,
+  share_opt_in   INTEGER NOT NULL DEFAULT 0,
+  onboarded      INTEGER NOT NULL DEFAULT 0,
+  access_token   TEXT    NOT NULL,
+  refresh_token  TEXT    NOT NULL,
+  expires_at     INTEGER NOT NULL,             -- epoch seconds
+  last_sync_at   INTEGER,                      -- epoch ms
+  created_at     INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS activities (
+  id              INTEGER PRIMARY KEY,         -- Strava activity id
+  athlete_id      INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  name            TEXT    NOT NULL DEFAULT '',
+  sport_type      TEXT    NOT NULL,
+  start_date      INTEGER NOT NULL,            -- epoch ms, UTC
+  distance        REAL    NOT NULL DEFAULT 0,  -- metres
+  moving_time     INTEGER NOT NULL DEFAULT 0,  -- seconds
+  fetched_at      INTEGER NOT NULL             -- epoch ms
+);
+CREATE INDEX IF NOT EXISTS activities_by_athlete ON activities(athlete_id, start_date);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash    TEXT    PRIMARY KEY,
+  athlete_id    INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  created_at    INTEGER NOT NULL,
+  last_seen_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pending_logins (
+  state_hash  TEXT    PRIMARY KEY,
+  claim_hash  TEXT    NOT NULL UNIQUE,
+  invited     INTEGER NOT NULL DEFAULT 0,
+  athlete_id  INTEGER,
+  created_at  INTEGER NOT NULL
+);
+```
+
+```sql
+-- The group's weekly target. At most one 'active' and one 'pending' row.
+CREATE TABLE IF NOT EXISTS targets (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  metric       TEXT    NOT NULL CHECK (metric IN ('distance', 'movingTime')),
+  value        REAL    NOT NULL,             -- metres or seconds, per person per week
+  proposed_by  INTEGER REFERENCES athletes(id) ON DELETE SET NULL,
+  status       TEXT    NOT NULL CHECK (status IN ('pending', 'active')),
+  created_at   INTEGER NOT NULL,
+  decided_at   INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS target_votes (
+  target_id   INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+  athlete_id  INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  vote        TEXT    NOT NULL CHECK (vote IN ('agree', 'decline')),
+  voted_at    INTEGER NOT NULL,
+  PRIMARY KEY (target_id, athlete_id)
+);
+```
+
+Targets aren't Strava data, so the 7-day rule doesn't apply and they carry over between weeks. A declined or withdrawn proposal is deleted, along with its votes.
+
+`0001_init.sql` also adds two partial unique indexes, so there can never be two pending or two active targets, even if two Worker invocations race:
+
+```sql
+CREATE UNIQUE INDEX targets_one_pending ON targets(status) WHERE status = 'pending';
+CREATE UNIQUE INDEX targets_one_active  ON targets(status) WHERE status = 'active';
+```
+
+`migrations/0002_worker_state.sql` holds what the Node version kept in memory:
+
+| Table or column | Purpose |
+|---|---|
+| `athletes.refresh_lock_until` | Lease (epoch ms) so only one invocation refreshes an athlete's Strava token at a time |
+| `invite_failures(at)` | Wrong invite codes, for the 20-per-hour lockout. Purged after an hour. |
+| `app_state(key, value)` | Shared settings such as `strava_blocked_until` after a Strava 429 |
+
+## Mapping Strava fields to columns
+
+| Column | Strava field (`SummaryActivity` / `DetailedActivity`) | Notes |
+|--------|------------------------------------------------------|-------|
+| `id` | `id` | 64-bit. Send it to the browser as a string. |
+| `name` | `name` | Cut to 200 characters |
+| `sport_type` | `sport_type`, falling back to `type` | `type` is the older field |
+| `start_date` | `start_date` (ISO, UTC) | `Date.parse()` → ms |
+| `distance` | `distance` | metres |
+| `moving_time` | `moving_time` | seconds |
+
+Skip any activity where `private === true` or `visibility === 'only_me'`, and any that isn't a run or walk (`Run`, `TrailRun`, `VirtualRun`, `Walk`, `Hike`).
+
+## Retention rules
+
+| Data | Kept until | Enforced by |
+|------|-----------|-------------|
+| Activities | The end of their week, and never more than 7 days after being fetched | `purge()` every 15 min: `DELETE FROM activities WHERE start_date < :weekStart OR fetched_at < :now - 7 days` |
+| Athlete row and tokens | The person disconnects, or revokes in Strava | `/api/disconnect`, deauth webhook |
+| Sessions | 180 days without use, sign out, or disconnect | `purge()`, `/api/logout`, cascade |
+| Pending logins | 15 minutes, or collected | `purge()`, `/auth/status`, callback |
+
+## Key queries
+
+**Weekly totals for the leaderboard.** A `LEFT JOIN` keeps people with zero activities on the board. The sport filter goes in the `ON` clause for the same reason.
+
+```sql
+SELECT a.id            AS athleteId,
+       a.nickname      AS nickname,
+       a.share_opt_in  AS shareOptIn,
+       COALESCE(SUM(act.distance), 0)        AS distance,
+       COALESCE(SUM(act.moving_time), 0)     AS movingTime,
+       COUNT(act.id)                         AS activities
+  FROM athletes a
+  LEFT JOIN activities act
+    ON act.athlete_id = a.id
+   AND act.start_date >= :weekStart
+   AND act.start_date <  :weekEnd
+   AND act.sport_type IN ('Run', 'TrailRun', 'VirtualRun')   -- or the walk types, or both for all
+ GROUP BY a.id;
+```
+
+
+**Full sync for one athlete** (one transaction):
+
+```sql
+DELETE FROM activities
+ WHERE athlete_id = :id AND start_date >= :weekStart AND start_date < :weekEnd;
+-- then, for each activity from Strava:
+INSERT INTO activities (…) VALUES (…)
+ON CONFLICT(id) DO UPDATE SET name = excluded.name, sport_type = excluded.sport_type, …;
+```
+
+**Saving tokens on sign-in** (keeps the nickname and opt-in for returning users):
+
+```sql
+INSERT INTO athletes (id, nickname, access_token, refresh_token, expires_at, created_at)
+VALUES (:id, :defaultNickname, :access, :refresh, :expiresAt, :now)
+ON CONFLICT(id) DO UPDATE SET
+  access_token  = excluded.access_token,
+  refresh_token = excluded.refresh_token,
+  expires_at    = excluded.expires_at;
+```
+
+## Week boundaries
+
+`currentWeek(timeZone)` returns UTC instants for **Monday 00:00 local** to **next Monday 00:00 local**.
+
+1. Use `Intl.DateTimeFormat(..., { timeZone, weekday: 'short', ... }).formatToParts(now)` to get today's local date and weekday.
+2. Step back to Monday with `Date.UTC(year, month - 1, day - daysSinceMonday)`.
+3. Convert local midnight to UTC by subtracting the zone's offset at that instant. Recompute the offset once more to handle daylight-saving changes.
+
+Brisbane has no daylight saving, but the code should still handle zones that do (Sydney, Melbourne).
+
+| Example (Brisbane, UTC+10) | Value |
+|----------------------------|-------|
+| Now | Wed 16 Dec 2026, 17:00 local |
+| `start` | `2026-12-13T14:00:00Z` (Mon 14 Dec, 00:00 local) |
+| `end` | `2026-12-20T14:00:00Z` (Mon 21 Dec, 00:00 local) |
+
+## Backups
+
+D1 Time Travel keeps a point-in-time history of the database for 7 days on the free plan, which matches Strava's 7-day rule. To restore:
+
+```bash
+npx wrangler d1 time-travel info leaderboard                       # current bookmark
+npx wrangler d1 time-travel restore leaderboard --timestamp=<unix or RFC3339 time>
+```
+
+If you want a file, `npx wrangler d1 export leaderboard --remote --output=leaderboard.sql`. The export contains Strava tokens: keep it private and delete it within 7 days.
