@@ -400,7 +400,6 @@ function renderBoard() {
       recapCard(b),
       targetCard(b),
       b.sharing ? standings(b) : notSharing(b),
-      b.sharing && scatterCard(b),
       myActivities(b),
       footer(b),
     ];
@@ -457,7 +456,10 @@ function standings(b) {
         },
         'aria-hidden': 'true',
       }, goal && h('span', { class: 'bar-target' }))))),
-    gap && h('p', { class: 'gap' }, gap))];
+    gap && h('p', { class: 'gap' }, gap),
+    ranked.filter((e) => e.activities > 0).length >= 2 && h('button', {
+      class: 'link chart-link', type: 'button', onclick: renderChart,
+    }, 'Distance vs time \u2192'))];
 }
 
 /** "38.1 km" → big "38.1" and a small lime "KM", like a poster. */
@@ -929,15 +931,42 @@ function scatterCard(b) {
   chart.addEventListener('click', () => select(null));
 
   return h('section', { class: 'card scatter-card' },
-    h('div', { class: 'scatter-head' },
-      h('h2', null, 'Distance vs time'),
-      h('span', { class: 'muted small' }, state.sport === 'all' ? 'Runs and walks' : SPORTS.find(([s2]) => s2 === state.sport)?.[1])),
     h('div', { class: 'scatter-wrap' },
       h('span', { class: 'sc-ylabel muted small' }, 'km'),
       chart,
       tip),
     h('div', { class: 'scatter-foot muted small' },
       'Moving time across, distance up. Higher and further left is a faster pace. Tap a dot.'));
+}
+
+/** The chart on its own screen, with the sport filter (shared with the board). */
+function renderChart() {
+  const b = state.board;
+  const back = () => { renderBoard(); if (!state.board) loadBoard(); };
+  const chips = h('nav', { class: 'chips', 'aria-label': 'Sport' },
+    SPORTS.map(([value, label]) => h('button', {
+      type: 'button',
+      class: 'chip',
+      'aria-pressed': String(state.sport === value),
+      onclick: async () => {
+        if (state.sport === value) return;
+        state.sport = value;
+        store.set('sport', value);
+        renderChart();
+        await loadBoard();
+        if (state.screen === 'chart') renderChart();
+      },
+    }, label)));
+  const card = b?.sharing ? scatterCard(b) : null;
+  show('chart', h('main', { class: 'screen settings chart' },
+    h('header', { class: 'board-header' },
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Back', onclick: back }, '‹'),
+      h('h1', null, 'Distance vs time'),
+      h('span', { class: 'icon-spacer' })),
+    chips,
+    card ?? h('section', { class: 'card empty' },
+      h('p', null, `Fewer than two people have ${SPORT_NOUNS[state.sport]} this week.`),
+      h('p', { class: 'muted' }, 'The chart needs at least two dots.'))));
 }
 
 // ---------- Winners (weekly history) ----------

@@ -708,9 +708,7 @@ input[type="text"]:focus { outline: none; border-color: rgb(255 255 255 / 0.45);
 .members-note { padding: 0 6px; }
 
 /* ---------- Distance vs time ---------- */
-.scatter-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.scatter-head h2 { margin: 0; }
-.scatter-wrap { position: relative; margin-top: 22px; }
+.scatter-wrap { position: relative; margin-top: 18px; }
 .sc-ylabel { position: absolute; left: 0; top: -18px; }
 .scatter { display: block; width: 100%; height: auto; overflow: visible; font-size: 12px; }
 .sc-grid line { stroke: rgb(255 255 255 / 0.08); stroke-width: 1; }
@@ -803,3 +801,5 @@ input[type="text"]:focus { outline: none; border-color: rgb(255 255 255 / 0.45);
 .week-row.won .week-dates strong { color: var(--lime); }
 .week-dates { display: flex; flex-direction: column; gap: 2px; }
 .week-winners { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; }
+
+.chart-link { text-decoration: none; display: block; width: 100%; text-align: center; color: var(--lime); font-weight: 600; border-top: 0.5px solid rgb(255 255 255 / 0.1); border-radius: 0; }

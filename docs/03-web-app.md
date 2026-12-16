@@ -182,11 +182,12 @@ The 👥 button in the board's header opens a list of everyone in the group (`GE
 
 ### Distance vs time
 
-A card under the standings, for people who share, with at least two people active this week. It's an SVG scatter plot: moving time across, distance up, one dot per person. Your dot is lime and bigger, everyone else's grey, so identity never depends on colour alone: names sit next to the dots where they fit (right, left, above or below, otherwise left off). Higher and further left means a faster pace.
+Its own screen, opened with **Distance vs time →** at the bottom of the standings (shown when at least two people sharing are active this week). It doesn't depend on the Distance/Time tab, so it isn't on the board itself. The screen has the All/Run/Walk chips (shared with the board). It's an SVG scatter plot: moving time across, distance up, one dot per person. Your dot is lime and bigger, everyone else's grey, so identity never depends on colour alone: names sit next to the dots where they fit (right, left, above or below, otherwise left off). Higher and further left means a faster pace.
 
 - Tap or focus a dot (each is a button with an `aria-label`) for a tooltip with distance, moving time and pace. Tap empty space to close it.
 - With an active target and the sport filter on All, a dashed lime line marks it: horizontal for a distance target, vertical for a time target.
 - It follows the sport filter, not the Distance/Time tab, because it shows both.
+- With fewer than two people active for the chosen sport, it says so instead.
 - The standings above are the table view of the same numbers.
 
 ### 5. Settings

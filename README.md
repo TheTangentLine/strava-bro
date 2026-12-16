@@ -39,7 +39,7 @@ Everyone sharing, ranked, with a marker at the target. A ✓ means they reached 
 
 ### Distance vs time
 
-One dot per person: moving time across, distance up, so pace shows at a glance. Your dot is lime, with the target as a dashed line. Tap a dot for distance, time and pace.
+Tap **Distance vs time →** under the standings. One dot per person: moving time across, distance up, so pace shows at a glance. Your dot is lime, with the target as a dashed line. Tap a dot for distance, time and pace.
 
 <p align="center"><img src="docs/screenshots/chart.jpg" width="300" alt="Scatter chart of distance against moving time, one labelled dot per person, with a dashed target line"></p>
 
