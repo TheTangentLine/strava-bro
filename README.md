@@ -8,6 +8,23 @@ A private weekly leaderboard for a group of friends who all use Strava and iPhon
 
 > **About the name:** Strava's brand guidelines don't allow "Strava" in your app's name. "Weekly Leaderboard" is a placeholder, so pick your own.
 
+## Screenshots
+
+Grey liquid glass over a low-poly 3D valley (three.js), with lime accents. Shown with the demo's made-up friends (`npm run demo`).
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/join.jpg" width="200" alt="Join screen: invite code and Connect with Strava"><br><sub>Join</sub></td>
+    <td align="center"><img src="docs/screenshots/board.jpg" width="200" alt="Board: weekly target and a pending proposal with everyone's votes"><br><sub>Group target and votes</sub></td>
+    <td align="center"><img src="docs/screenshots/standings.jpg" width="200" alt="Standings: podium, ranked rows with target markers, your activities"><br><sub>Standings</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/target-editor.jpg" width="200" alt="Proposing a new weekly target"><br><sub>Propose a target</sub></td>
+    <td align="center"><img src="docs/screenshots/settings.jpg" width="200" alt="Settings: nickname, sharing, sign out, privacy note"><br><sub>Settings</sub></td>
+    <td></td>
+  </tr>
+</table>
+
 ## At a glance
 
 ```mermaid
