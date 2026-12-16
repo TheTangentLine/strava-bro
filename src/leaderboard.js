@@ -98,3 +98,29 @@ export async function buildLeaderboard(db, { week, sport, viewerId, timeZone }) 
     lastSyncAt: mine.lastSyncAt ? new Date(mine.lastSyncAt).toISOString() : null,
   };
 }
+
+/**
+ * Everyone in the group, for the People screen. Shows names, whether they share and when they
+ * joined: never totals. Streaks only when both the viewer and the member share (like the board).
+ * People who haven't finished onboarding are left out, except the viewer.
+ */
+export async function listMembers(db, viewerId) {
+  const rows = await db.all(`
+    SELECT id, nickname, share_opt_in AS sharing, created_at AS createdAt, target_streak AS streak
+      FROM athletes
+     WHERE onboarded = 1 OR id = ?`, viewerId);
+  const viewer = rows.find((r) => r.id === viewerId);
+  if (!viewer) return null;
+  const viewerSharing = viewer.sharing === 1;
+  const members = rows.map((r) => ({
+    key: athleteKey(r.id),
+    nickname: r.nickname,
+    isYou: r.id === viewerId,
+    sharing: r.sharing === 1,
+    joinedAt: new Date(r.createdAt).toISOString(),
+    streak: r.id === viewerId || (viewerSharing && r.sharing === 1) ? r.streak : null,
+  }));
+  // You first, then people sharing, then the rest, each by name.
+  members.sort((a, b) => (b.isYou - a.isYou) || (b.sharing - a.sharing) || a.nickname.localeCompare(b.nickname));
+  return { sharing: viewerSharing, members };
+}

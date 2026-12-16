@@ -167,6 +167,19 @@ On Monday, above the target card, a card sums up the week that just ended: "Sam 
 
 Rules for who appears: winners are only people who shared that week **and** still share now. Someone who doesn't share sees only their own line.
 
+### People
+
+The 👥 button in the board's header opens a list of everyone in the group (`GET /api/members`): avatar, nickname, the day they joined, and a **Sharing** or **Not sharing** badge. You come first, then people sharing, then the rest. Streak chips appear only if both you and they share. People who signed in but haven't picked a name yet aren't listed. A note under the list says who can see what.
+
+### Distance vs time
+
+A card under the standings, for people who share, with at least two people active this week. It's an SVG scatter plot: moving time across, distance up, one dot per person. Your dot is lime and bigger, everyone else's grey, so identity never depends on colour alone: names sit next to the dots where they fit (right, left, above or below, otherwise left off). Higher and further left means a faster pace.
+
+- Tap or focus a dot (each is a button with an `aria-label`) for a tooltip with distance, moving time and pace. Tap empty space to close it.
+- With an active target and the sport filter on All, a dashed lime line marks it: horizontal for a distance target, vertical for a time target.
+- It follows the sport filter, not the Distance/Time tab, because it shows both.
+- The standings above are the table view of the same numbers.
+
 ### 5. Settings
 
 - Edit nickname, toggle sharing, then **Save** (`POST /api/me`)

@@ -283,6 +283,35 @@ test('the "Last week" card on the board', async () => {
   assert.equal(c.recap.you.rank, null);
 });
 
+test('People: everyone onboarded, names and sharing only; streaks only between people who share', async () => {
+  // Someone who signed in but hasn't picked a name yet isn't listed.
+  const start = await fetch(`${ctx.base}/auth/start`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ inviteCode: 'code' }),
+  });
+  const pl = start.headers.getSetCookie().find((c) => c.startsWith('pl=')).split(';')[0];
+  const state = new URL((await start.json()).url).searchParams.get('state');
+  await fetch(`${ctx.base}/auth/callback?code=code-14&state=${state}&scope=activity:read`, { headers: { Cookie: pl }, redirect: 'manual' });
+
+  const a = await ann('GET', '/api/members');
+  assert.equal(a.status, 200);
+  assert.equal(a.data.sharing, true);
+  assert.deepEqual(a.data.members.map((m) => [m.nickname, m.isYou, m.sharing, m.streak]),
+    [['Ann', true, true, 3], ['Ben', false, true, 0], ['Cy', false, false, null]]);
+  for (const m of a.data.members) {
+    assert.deepEqual(Object.keys(m).sort(), ['isYou', 'joinedAt', 'key', 'nickname', 'sharing', 'streak']);
+    assert.match(m.key, /^[0-9a-f]{12}$/);
+    assert.ok(!Number.isNaN(Date.parse(m.joinedAt)));
+  }
+
+  // Cy doesn't share, so sees names but no one else's streak.
+  const c = await cy('GET', '/api/members');
+  assert.equal(c.data.sharing, false);
+  assert.deepEqual(c.data.members.map((m) => [m.nickname, m.streak]), [['Cy', 0], ['Ann', null], ['Ben', null]]);
+
+  const anon = await fetch(`${ctx.base}/api/members`);
+  assert.equal(anon.status, 401);
+});
+
 test('results are deleted 2 days after the week ends; disconnecting removes devices', async () => {
   await ctx.services().sync.purge(prev.start + 9 * 24 * 3600_000 + 1000);
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM weekly_results').get().n, 0);

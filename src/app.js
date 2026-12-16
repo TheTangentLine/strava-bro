@@ -7,7 +7,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { createServices } from './services.js';
 import { StravaError } from './strava.js';
 import { PENDING_TTL_MS, INVITE_WINDOW_MS } from './sync.js';
-import { buildLeaderboard } from './leaderboard.js';
+import { buildLeaderboard, listMembers } from './leaderboard.js';
 import { currentWeek } from './time.js';
 import { defaultNickname, cleanNickname } from './names.js';
 import { TargetError } from './targets.js';
@@ -312,6 +312,12 @@ export function createApp() {
     await db.run('UPDATE athletes SET nickname = ?, share_opt_in = ?, onboarded = 1 WHERE id = ?',
       nickname, body(c).shareOptIn === true ? 1 : 0, c.get('athleteId'));
     return c.json(await profile(db, c.get('athleteId')));
+  });
+
+  app.get('/api/members', async (c) => {
+    const result = await listMembers(svc(c).db, c.get('athleteId'));
+    if (!result) return c.json({ error: 'Not signed in' }, 401);
+    return c.json(result);
   });
 
   app.get('/api/leaderboard', async (c) => {

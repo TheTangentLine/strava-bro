@@ -36,6 +36,7 @@ flowchart LR
 | `POST` | `/api/target` | session | Propose a target (replaces a pending one) |
 | `POST` | `/api/target/vote` | session | Agree to or decline the pending proposal |
 | `POST` | `/api/target/withdraw` | session | Withdraw your pending proposal |
+| `GET` | `/api/members` | session | Everyone in the group: names, sharing, joined date |
 | `GET` | `/api/push` | session | Whether push is set up, the VAPID public key, and your device count |
 | `POST` | `/api/push/subscribe` | session | Save this device's push subscription |
 | `POST` | `/api/push/unsubscribe` | session | Remove a push subscription |
@@ -264,6 +265,22 @@ Body `{}`. Runs a full sync of this week for the caller.
 | 200 | `{ "ok": true, "activities": 4 }` |
 | 429 | `{ "error": "Already up to date.", "retryAfter": 42 }` (synced in the last 60 s) |
 | 502 | `{ "error": "Couldn't reach Strava. Try again in a bit." }` |
+
+### `GET /api/members`
+
+```json
+{
+  "sharing": true,
+  "members": [
+    { "key": "3f9a1c0b7e21", "nickname": "Kha", "isYou": true, "sharing": true, "joinedAt": "2026-12-14T09:12:00.000Z", "streak": 2 },
+    { "key": "b81d02ff4a90", "nickname": "Duy", "isYou": false, "sharing": false, "joinedAt": "2026-12-15T11:40:00.000Z", "streak": null }
+  ]
+}
+```
+
+- Everyone who has finished onboarding, plus you. No totals.
+- `streak` is your own, or someone else's only if you both share; otherwise `null`.
+- Sorted: you, then people sharing, then the rest, each by name.
 
 ### Push notifications
 

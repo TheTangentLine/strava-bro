@@ -363,6 +363,7 @@ function renderBoard() {
         disabled: state.syncing,
         onclick: refresh,
       }, '↻'),
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'People in the group', onclick: renderMembers }, peopleIcon()),
       h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Settings', onclick: renderSettings }, '⚙')));
 
   const tabs = h('nav', { class: 'tabs', 'aria-label': 'Metric' },
@@ -398,6 +399,7 @@ function renderBoard() {
       recapCard(b),
       targetCard(b),
       b.sharing ? standings(b) : notSharing(b),
+      b.sharing && scatterCard(b),
       myActivities(b),
       footer(b),
     ];
@@ -777,6 +779,206 @@ function myActivities(b) {
         h('a', { class: 'strava-link', href: a.url, target: '_blank', rel: 'noopener' }, 'View on Strava')))));
 }
 
+// ---------- Distance vs time (scatter) ----------
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svg(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined && v !== false) el.setAttribute(k, v);
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+function peopleIcon() {
+  return svg('svg', { viewBox: '0 0 24 24', width: '22', height: '22', 'aria-hidden': 'true', class: 'people-icon' },
+    svg('circle', { cx: '9', cy: '8', r: '3.5' }),
+    svg('path', { d: 'M2.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6' }),
+    svg('circle', { cx: '17', cy: '9', r: '2.8' }),
+    svg('path', { d: 'M16.5 13.6c3 .1 5 2.2 5 5.4' }));
+}
+
+/** Round step for about `count` ticks between 0 and max: 1, 2, 2.5 or 5 times a power of ten. */
+function niceStep(max, count = 4) {
+  const raw = max / count;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw);
+}
+
+/** Pace as "5:47 /km". */
+function formatPace(seconds, metres) {
+  if (!(metres > 0) || !(seconds > 0)) return '';
+  const secPerKm = Math.round(seconds / (metres / 1000));
+  return `${Math.floor(secPerKm / 60)}:${String(secPerKm % 60).padStart(2, '0')} /km`;
+}
+
+/**
+ * One dot per person sharing: moving time across, distance up. Your dot is lime, the rest grey,
+ * names next to the dots where they fit. Tap or focus a dot for its numbers. The standings list
+ * above is the table view of the same data.
+ */
+function scatterCard(b) {
+  const people = b.entries.filter((e) => e.activities > 0);
+  if (people.length < 2) return null;
+
+  const W = 300, H = 220;
+  const pad = { l: 30, r: 10, t: 14, b: 28 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const goal = state.sport === 'all' ? b.target?.active : null;
+
+  const maxH = Math.max(...people.map((e) => e.movingTime / 3600), goal?.metric === 'movingTime' ? goal.value / 3600 : 0);
+  const maxKm = Math.max(...people.map((e) => e.distance / 1000), goal?.metric === 'distance' ? goal.value / 1000 : 0);
+  const xStep = niceStep(maxH || 1), yStep = niceStep(maxKm || 1);
+  const xMax = Math.ceil((maxH * 1.06) / xStep) * xStep || xStep;
+  const yMax = Math.ceil((maxKm * 1.06) / yStep) * yStep || yStep;
+  const x = (hours) => pad.l + (hours / xMax) * pw;
+  const y = (km) => pad.t + ph - (km / yMax) * ph;
+  const ticks = (max, step) => Array.from({ length: Math.round(max / step) + 1 }, (_, i) => +(i * step).toFixed(6));
+  const hourLabel = (v) => (v === 0 ? '0' : v < 1 ? `${Math.round(v * 60)}m` : `${+v.toFixed(2)}h`);
+
+  const grid = svg('g', { class: 'sc-grid' },
+    ticks(yMax, yStep).map((v) => [
+      svg('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v === 0 ? 'sc-axis' : null }),
+      svg('text', { x: pad.l - 6, y: y(v), 'text-anchor': 'end', 'dominant-baseline': 'middle' }, String(v)),
+    ]),
+    ticks(xMax, xStep).map((v) => svg('text', { x: x(v), y: H - pad.b + 16, 'text-anchor': 'middle' }, hourLabel(v))));
+
+  const target = goal && (goal.metric === 'distance'
+    ? svg('g', { class: 'sc-target' },
+      svg('line', { x1: pad.l, x2: W - pad.r, y1: y(goal.value / 1000), y2: y(goal.value / 1000) }),
+      svg('text', { x: pad.l + 4, y: y(goal.value / 1000) - 5, 'text-anchor': 'start' }, `Target ${formatTarget('distance', goal.value)}`))
+    : svg('g', { class: 'sc-target' },
+      svg('line', { x1: x(goal.value / 3600), x2: x(goal.value / 3600), y1: pad.t, y2: pad.t + ph }),
+      svg('text', { x: x(goal.value / 3600) + 5, y: pad.t + 8, 'text-anchor': 'start' }, `Target ${formatTarget('movingTime', goal.value)}`)));
+
+  // Others first so your dot is drawn on top.
+  const dots = [...people].sort((a, b2) => a.isYou - b2.isYou).map((e) => ({
+    e, cx: x(e.movingTime / 3600), cy: y(e.distance / 1000), label: e.isYou ? 'You' : e.nickname,
+  }));
+
+  // Direct labels: right of the dot, else left, above or below; skipped if every spot collides.
+  const boxes = dots.map((d) => ({ x: d.cx - 6, y: d.cy - 6, w: 12, h: 12 }));
+  if (goal) {
+    const text = `Target ${formatTarget(goal.metric, goal.value)}`;
+    const tw = text.length * 6 + 2;
+    boxes.push(goal.metric === 'distance'
+      ? { x: pad.l + 4, y: y(goal.value / 1000) - 16, w: tw, h: 13 }
+      : { x: x(goal.value / 3600) + 5, y: pad.t + 1, w: tw, h: 13 });
+  }
+  const overlaps = (a) => a.x < pad.l || a.x + a.w > W || a.y < 0 || a.y + a.h > pad.t + ph
+    || boxes.some((o) => a.x < o.x + o.w && o.x < a.x + a.w && a.y < o.y + o.h && o.y < a.y + a.h);
+  const labels = [...dots].sort((a, b2) => b2.e.isYou - a.e.isYou).map((d) => {
+    const w = d.label.length * 7 + 2, hgt = 14;
+    const spots = [
+      { x: d.cx + 9, y: d.cy - hgt / 2, anchor: 'start' },
+      { x: d.cx - 9 - w, y: d.cy - hgt / 2, anchor: 'end' },
+      { x: d.cx - w / 2, y: d.cy - 9 - hgt, anchor: 'middle' },
+      { x: d.cx - w / 2, y: d.cy + 9, anchor: 'middle' },
+    ];
+    const spot = spots.find((sp) => !overlaps({ x: sp.x, y: sp.y, w, h: hgt }));
+    if (!spot) return null;
+    boxes.push({ x: spot.x, y: spot.y, w, h: hgt });
+    const tx = spot.anchor === 'start' ? spot.x : spot.anchor === 'end' ? spot.x + w : d.cx;
+    return svg('text', { x: tx, y: spot.y + hgt / 2, 'text-anchor': spot.anchor, 'dominant-baseline': 'middle',
+      class: `sc-label${d.e.isYou ? ' you' : ''}` }, d.label);
+  });
+
+  const tip = h('div', { class: 'sc-tip', role: 'status', 'aria-live': 'polite', hidden: true });
+  let active = null;
+  const select = (d, g) => {
+    active?.classList.remove('active');
+    if (!d || active === g) { active = null; tip.hidden = true; return; }
+    active = g;
+    g.classList.add('active');
+    tip.replaceChildren(
+      h('strong', null, d.label),
+      h('span', null, [formatDistance(d.e.distance), formatDuration(d.e.movingTime), formatPace(d.e.movingTime, d.e.distance)]
+        .filter(Boolean).join(' · ')));
+    tip.hidden = false;
+    // Place the tip over the dot, kept inside the card.
+    const wrapW = tip.parentElement.clientWidth, tipW = tip.offsetWidth;
+    const centre = (d.cx / W) * wrapW;
+    tip.style.left = `${Math.min(Math.max(centre, tipW / 2), wrapW - tipW / 2)}px`;
+    tip.style.top = `${(d.cy / H) * 100}%`;
+    tip.classList.toggle('below', d.cy < H * 0.35);
+  };
+
+  const marks = dots.map((d) => {
+    const g = svg('g', {
+      class: `sc-dot${d.e.isYou ? ' you' : ''}`,
+      tabindex: '0',
+      role: 'button',
+      'aria-label': `${d.label}: ${formatDistance(d.e.distance)}, ${formatDuration(d.e.movingTime)}`,
+    },
+    svg('circle', { cx: d.cx, cy: d.cy, r: 16, class: 'sc-hit' }),
+    svg('circle', { cx: d.cx, cy: d.cy, r: d.e.isYou ? 6 : 5, class: 'sc-mark' }));
+    g.addEventListener('click', (ev) => { ev.stopPropagation(); select(d, g); });
+    g.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); select(d, g); }
+    });
+    return g;
+  });
+
+  const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'scatter', role: 'group',
+    'aria-label': 'Distance against moving time, one dot per person' },
+    grid, target, labels, marks);
+  chart.addEventListener('click', () => select(null));
+
+  return h('section', { class: 'card scatter-card' },
+    h('div', { class: 'scatter-head' },
+      h('h2', null, 'Distance vs time'),
+      h('span', { class: 'muted small' }, state.sport === 'all' ? 'Runs and walks' : SPORTS.find(([s2]) => s2 === state.sport)?.[1])),
+    h('div', { class: 'scatter-wrap' },
+      h('span', { class: 'sc-ylabel muted small' }, 'km'),
+      chart,
+      tip),
+    h('div', { class: 'scatter-foot muted small' },
+      'Moving time across, distance up. Higher and further left is a faster pace. Tap a dot.'));
+}
+
+// ---------- People in the group ----------
+
+async function renderMembers() {
+  const list = h('div', { class: 'card center' }, h('div', { class: 'spinner', role: 'status', 'aria-label': 'Loading' }));
+  const back = () => { renderBoard(); if (!state.board) loadBoard(); };
+  show('members', h('main', { class: 'screen settings members' },
+    h('header', { class: 'board-header' },
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Back', onclick: back }, '‹'),
+      h('h1', null, 'People'),
+      h('span', { class: 'icon-spacer' })),
+    list));
+
+  let data;
+  try {
+    data = await api('/api/members');
+  } catch (err) {
+    if (err.handled || state.screen !== 'members') return;
+    list.replaceWith(h('p', { class: 'error card' }, isNetworkError(err) ? "You're offline." : err.message));
+    return;
+  }
+  if (state.screen !== 'members') return;
+
+  const sharing = data.members.filter((m) => m.sharing).length;
+  const joined = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  list.replaceWith(
+    h('section', { class: 'card' },
+      h('p', { class: 'muted small members-count' },
+        `${data.members.length} ${data.members.length === 1 ? 'person' : 'people'} · ${sharing} sharing`),
+      h('ul', { class: 'members-list' }, data.members.map((m) => h('li', { class: `member${m.isYou ? ' you' : ''}` },
+        h('span', { class: 'avatar', vars: { '--hue': String(hueFromKey(m.key)) }, 'aria-hidden': 'true' }, initials(m.nickname)),
+        h('span', { class: 'member-text' },
+          h('span', { class: 'member-name' }, m.isYou ? `${m.nickname} (you)` : m.nickname,
+            m.streak > 0 && h('span', { class: 'streak', title: `Hit the target ${m.streak} weeks in a row` }, `\u{1F525}${m.streak}`)),
+          h('span', { class: 'muted small' }, `Joined ${joined(m.joinedAt)}`)),
+        h('span', { class: `member-badge${m.sharing ? ' on' : ''}` }, m.sharing ? 'Sharing' : 'Not sharing'))))),
+    h('p', { class: 'muted small members-note' },
+      "Everyone here can see this list of names. Only people who share appear on the leaderboard, and they only see each other's weekly totals."
+      + (data.sharing ? '' : " You're not sharing, so you don't see anyone's totals.")));
+}
+
 function footer(b) {
   return h('footer', { class: 'footer' },
     h('p', { class: 'muted small' }, `Resets Monday 12:00 am · Updated ${timeAgo(b.lastSyncAt)}`),
@@ -862,7 +1064,7 @@ function renderSettings() {
       h('p', null, h('strong', null, 'What this app keeps: '),
         "your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips “Only You” activities."),
       h('p', null, h('strong', null, 'Who sees what: '),
-        'if you share, the group sees your weekly totals and streak. Only you see your individual activities.'),
+        'everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals and streak. Only you see your individual activities.'),
       h('p', null, h('strong', null, 'How long: '),
         'activities are deleted when the week ends. Last week\'s totals stay 2 more days for the Monday recap. Your streak is kept as a single number. Disconnecting deletes everything straight away.'),
       h('p', null, h('strong', null, 'Where: '),

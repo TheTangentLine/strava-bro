@@ -37,6 +37,12 @@ Everyone sharing, ranked, with a marker at the target. A ✓ means they reached 
 
 <p align="center"><img src="docs/screenshots/standings.jpg" width="300" alt="Standings with target markers, checkmarks and streak chips, then your activities"></p>
 
+### Distance vs time
+
+One dot per person: moving time across, distance up, so pace shows at a glance. Your dot is lime, with the target as a dashed line. Tap a dot for distance, time and pace.
+
+<p align="center"><img src="docs/screenshots/chart.jpg" width="300" alt="Scatter chart of distance against moving time, one labelled dot per person, with a dashed target line"></p>
+
 ### Time
 
 The same board by moving time.
@@ -48,6 +54,12 @@ The same board by moving time.
 Pick distance or time and propose it. It starts once everyone sharing agrees.
 
 <p align="center"><img src="docs/screenshots/target-editor.jpg" width="300" alt="Proposing a new weekly target"></p>
+
+### People
+
+Everyone in the group, whether they share, and when they joined. Tap 👥 at the top of the board.
+
+<p align="center"><img src="docs/screenshots/people.jpg" width="300" alt="People screen: everyone in the group with a Sharing badge and joined date"></p>
 
 ### Settings and notifications
 
