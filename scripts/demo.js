@@ -1,0 +1,98 @@
+// Runs the real Worker (in Node, routed like Cloudflare, on an in-memory D1) against the
+// mock Strava from the tests, with made-up friends, so you can click through every screen
+// without a Strava or Cloudflare account.
+//   npm run demo            → http://localhost:3000
+//   npm run demo -- --lan   → also reachable from your phone on the same Wi-Fi
+// Invite code: demo. Nothing is kept when you stop it.
+import os from 'node:os';
+import { startMockStrava } from '../test/mock-strava.js';
+import { createD1 } from '../dev/d1-shim.js';
+import { startHost } from '../dev/node-host.js';
+import { configFor } from '../src/config.js';
+import { currentWeek } from '../src/time.js';
+
+const lan = process.argv.includes('--lan');
+const port = Number(process.env.PORT) || 3000;
+const lanIp = Object.values(os.networkInterfaces()).flat()
+  .find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
+const host = lan && lanIp ? lanIp : 'localhost';
+
+const mock = await startMockStrava();
+const d1 = createD1(':memory:');
+const db = d1.raw;
+const env = {
+  DB: d1.DB,
+  BASE_URL: `http://${host}:${port}`,
+  STRAVA_CLIENT_ID: 'demo',
+  STRAVA_CLIENT_SECRET: 'demo',
+  STRAVA_WEBHOOK_VERIFY_TOKEN: 'demo',
+  INVITE_CODE: 'demo',
+  LEADERBOARD_TZ: process.env.LEADERBOARD_TZ || 'Australia/Brisbane',
+  LOG_LEVEL: 'error',
+  STRAVA_OAUTH_BASE: mock.oauthBase,
+  STRAVA_API_BASE: mock.apiBase,
+};
+const config = configFor(env);
+
+// ---------- made-up week ----------
+
+const week = currentWeek(config.timeZone);
+const now = Date.now();
+// Spread activities over the part of the week that has already happened.
+const when = (fraction) => week.start + Math.min(fraction * (now - week.start), now - week.start - 60_000);
+let nextId = 1000;
+
+// You (athlete 1) sign in through the Join screen; Strava (the mock) holds your activities.
+mock.setAthlete(1, 'Kha', 'Truong');
+for (const [f, sportType, name, km, min, elev] of [
+  [0.10, 'Run', 'Morning Run', 8.2, 44, 45],
+  [0.35, 'Walk', 'Evening Walk', 4.6, 52, 30],
+  [0.45, 'Ride', 'Hill Ride (not counted)', 30.0, 72, 410],
+  [0.60, 'Walk', 'Lunch Walk', 3.1, 38, 12],
+  [0.85, 'Run', 'Easy Run', 5.4, 31, 20],
+]) {
+  mock.addActivity({ id: ++nextId, athleteId: 1, start: when(f), sportType, name, distance: km * 1000, movingTime: min * 60, elevation: elev });
+}
+
+// Friends are put straight into the database.
+const friends = [
+  [2, 'Sam K.', [['Run', 12.1, 61, 80], ['Run', 10.4, 55, 40]]],
+  [3, 'Alex T.', [['Walk', 8.4, 96, 50], ['Walk', 5.2, 60, 20]]],
+  [4, 'Jo P.', [['Walk', 6.3, 75, 30], ['Run', 5.0, 29, 15]]],
+  [5, 'Mia R.', [['Hike', 9.8, 160, 640]]],
+  [6, 'Ben L.', []],
+];
+const addAthlete = db.prepare(`
+  INSERT INTO athletes (id, nickname, share_opt_in, onboarded, access_token, refresh_token, expires_at, last_sync_at, created_at)
+  VALUES (?, ?, 1, 1, ?, ?, 4000000000, ?, ?)`);
+const addActivity = db.prepare(`
+  INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, fetched_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+for (const [id, nickname, acts] of friends) {
+  addAthlete.run(id, nickname, `demo-${id}`, `demo-${id}`, now - 5 * 60_000, now);
+  acts.forEach(([sportType, km, min], i) => addActivity.run(
+    ++nextId, id, sportType, sportType, when((i + 1) / (acts.length + 1)), km * 1000, min * 60, now));
+}
+
+// A target everyone agreed to (20 km each), and Sam's proposal to raise it to 25 km,
+// which everyone but you has agreed to. Agree on the board to make it live.
+const addTarget = db.prepare(
+  'INSERT INTO targets (metric, value, proposed_by, status, created_at, decided_at) VALUES (?, ?, ?, ?, ?, ?)');
+addTarget.run('distance', 20_000, 3, 'active', now - 3 * 86_400_000, now - 2 * 86_400_000);
+const { lastInsertRowid: proposal } = addTarget.run('distance', 25_000, 2, 'pending', now - 3_600_000, null);
+for (const id of [2, 3, 4, 5, 6]) {
+  db.prepare("INSERT INTO target_votes (target_id, athlete_id, vote, voted_at) VALUES (?, ?, 'agree', ?)")
+    .run(proposal, id, now);
+}
+
+const server = await startHost({ env, port, hostname: lan ? '0.0.0.0' : '127.0.0.1' });
+console.log(`\nDemo running at http://${host}:${port}`);
+console.log('Invite code: demo   (the fake Strava approves you straight away)');
+console.log('Ctrl+C to stop. Nothing is kept.\n');
+
+process.on('SIGINT', async () => {
+  await server.close();
+  d1.close();
+  await mock.close();
+  process.exit(0);
+});
