@@ -363,6 +363,7 @@ function renderBoard() {
         disabled: state.syncing,
         onclick: refresh,
       }, '↻'),
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Weekly winners', onclick: renderHistory }, calendarIcon()),
       h('button', { class: 'icon-button', type: 'button', 'aria-label': 'People in the group', onclick: renderMembers }, peopleIcon()),
       h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Settings', onclick: renderSettings }, '⚙')));
 
@@ -939,6 +940,108 @@ function scatterCard(b) {
       'Moving time across, distance up. Higher and further left is a faster pace. Tap a dot.'));
 }
 
+// ---------- Winners (weekly history) ----------
+
+function calendarIcon() {
+  return svg('svg', { viewBox: '0 0 24 24', width: '21', height: '21', 'aria-hidden': 'true', class: 'people-icon' },
+    svg('rect', { x: '3.5', y: '5', width: '17', height: '15.5', rx: '3' }),
+    svg('path', { d: 'M3.5 10h17M8 3v4M16 3v4' }),
+    svg('path', { d: 'M9.5 15.2l1.8 1.8 3.4-3.6' }));
+}
+
+const monthLabel = (iso, timeZone) => new Date(iso).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone });
+
+function winnerChip(p) {
+  return h('span', { class: `winner-chip${p.isYou ? ' you' : ''}` },
+    h('span', { class: 'avatar', vars: { '--hue': String(hueFromKey(p.key)) }, 'aria-hidden': 'true' }, initials(p.nickname)),
+    p.isYou ? 'You' : p.nickname);
+}
+
+async function renderHistory() {
+  const body = h('div', { class: 'card center' }, h('div', { class: 'spinner', role: 'status', 'aria-label': 'Loading' }));
+  const back = () => { renderBoard(); if (!state.board) loadBoard(); };
+  show('history', h('main', { class: 'screen settings history' },
+    h('header', { class: 'board-header' },
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Back', onclick: back }, '‹'),
+      h('h1', null, 'Winners'),
+      h('span', { class: 'icon-spacer' })),
+    body));
+
+  let data;
+  try {
+    data = await api('/api/history');
+  } catch (err) {
+    if (err.handled || state.screen !== 'history') return;
+    body.replaceWith(h('p', { class: 'error card' }, isNetworkError(err) ? "You're offline." : err.message));
+    return;
+  }
+  if (state.screen !== 'history') return;
+
+  if (!data.sharing) {
+    body.replaceWith(h('section', { class: 'card stack' },
+      h('p', null, "Turn on sharing to see who won each week."),
+      h('button', { class: 'button', type: 'button', onclick: renderSettings }, 'Join the leaderboard')));
+    return;
+  }
+
+  const timeZone = state.board?.week.timeZone;
+  const parts = [];
+
+  // Who has won the most.
+  const top = data.tally.filter((t) => t.rank === 1 && t.wins > 0);
+  if (top.length) {
+    const lead = top[0];
+    parts.push(h('section', { class: 'card stack most-wins' },
+      h('span', { class: 'eyebrow' }, 'Most wins'),
+      h('div', { class: 'most-wins-who' },
+        top.map((t) => winnerChip(t)),
+        h('span', { class: 'most-wins-count' }, `\u{1F3C6} ${lead.wins}`)),
+      h('p', { class: 'muted small' }, `${data.weeks.length} ${data.weeks.length === 1 ? 'week' : 'weeks'} so far.`
+        + (top.length > 1 ? ' Tied at the top.' : '')),
+      h('ol', { class: 'season-rows' }, data.tally.map((t) => h('li', { class: `season-row${t.isYou ? ' you' : ''}` },
+        h('span', { class: 'rank' }, String(t.rank)),
+        h('span', { class: 'avatar', vars: { '--hue': String(hueFromKey(t.key)) }, 'aria-hidden': 'true' }, initials(t.nickname)),
+        h('span', { class: 'name' }, t.isYou ? 'You' : t.nickname),
+        h('span', { class: `season-stat${t.wins === lead.wins ? ' lead' : ''}${t.wins === 0 ? ' zero' : ''}`,
+          'aria-label': `${t.wins} ${t.wins === 1 ? 'win' : 'wins'}` }, `\u{1F3C6} ${t.wins}`),
+        h('span', { class: `season-stat hits${t.hits === 0 ? ' zero' : ''}`, 'aria-label': `${t.hits} weeks on target` }, `✓ ${t.hits}`)))),
+      h('p', { class: 'muted small' }, 'A win is the most distance in a week. ✓ counts weeks on target.')));
+  }
+
+  // This week, still going: whoever is ahead right now.
+  const b = state.board;
+  const live = b?.sharing && state.sport === 'all' ? rankEntries(b.entries, 'distance') : null;
+  const leaders = live?.[0]?.distance > 0 ? live.filter((e) => e.rank === 1) : [];
+
+  // Weeks, newest first, grouped by month (of the week's Monday).
+  const groups = [];
+  for (const w of data.weeks) {
+    const label = monthLabel(w.start, timeZone);
+    if (groups.at(-1)?.label !== label) groups.push({ label, weeks: [] });
+    groups.at(-1).weeks.push(w);
+  }
+
+  parts.push(h('section', { class: 'card calendar' },
+    leaders.length > 0 && h('div', { class: 'week-row live' },
+      h('span', { class: 'week-dates' }, h('strong', null, 'This week'), h('span', { class: 'muted small' }, 'Leading so far')),
+      h('span', { class: 'week-winners' }, leaders.map((e) => winnerChip(e)))),
+    groups.map((g) => [
+      h('h3', { class: 'month' }, g.label),
+      g.weeks.map((w) => h('div', { class: `week-row${w.you?.won ? ' won' : ''}` },
+        h('span', { class: 'week-dates' },
+          h('strong', null, weekRangeLabel({ ...w, timeZone })),
+          w.reached !== null && h('span', { class: 'muted small' }, `${w.reached} of ${w.members} hit the target`
+            + (w.you?.hit ? ' · you did' : ''))),
+        h('span', { class: 'week-winners' },
+          w.winners.length ? w.winners.map((p) => winnerChip(p))
+            : h('span', { class: 'muted small' }, w.hadWinner ? 'Not sharing now' : 'Nobody moved')))),
+    ]),
+    !data.weeks.length && h('p', { class: 'muted' },
+      "Winners show up here from the first Monday after you joined. Every week's winner is saved when the week closes.")));
+
+  body.replaceWith(...parts);
+}
+
 // ---------- People in the group ----------
 
 async function renderMembers() {
@@ -1066,7 +1169,7 @@ function renderSettings() {
       h('p', null, h('strong', null, 'Who sees what: '),
         'everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals and streak. Only you see your individual activities.'),
       h('p', null, h('strong', null, 'How long: '),
-        'activities are deleted when the week ends. Last week\'s totals stay 2 more days for the Monday recap. Your streak is kept as a single number. Disconnecting deletes everything straight away.'),
+        "activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Disconnecting deletes everything straight away."),
       h('p', null, h('strong', null, 'Where: '),
         "on Cloudflare (Workers and D1), which hosts the app. Cloudflare's own backups of the database expire after 7 days.")),
     h('footer', { class: 'footer' },

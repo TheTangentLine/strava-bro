@@ -167,6 +167,15 @@ On Monday, above the target card, a card sums up the week that just ended: "Sam 
 
 Rules for who appears: winners are only people who shared that week **and** still share now. Someone who doesn't share sees only their own line.
 
+### Winners
+
+The 📅 button in the board's header opens the week-by-week history (`GET /api/history`), for people who share.
+
+- **Most wins:** who has won the most weeks, over all time (no yearly reset), then everyone's 🏆 wins and ✓ weeks on target. Sorted by wins, then weeks on target; ties share a rank.
+- **Calendar:** "This week · leading so far" first (from the board already loaded), then every closed week, newest first and grouped by month: the dates, the winner (ties show everyone), and "3 of 5 hit the target". Weeks you won have lime dates.
+- A win is the most distance in a week among people sharing that week, the same rule as the Monday recap. Only people sharing now are named; a past winner who stopped sharing shows as "Not sharing now".
+- People who don't share see a prompt to turn sharing on instead.
+
 ### People
 
 The 👥 button in the board's header opens a list of everyone in the group (`GET /api/members`): avatar, nickname, the day they joined, and a **Sharing** or **Not sharing** badge. You come first, then people sharing, then the rest. Streak chips appear only if both you and they share. People who signed in but haven't picked a name yet aren't listed. A note under the list says who can see what.

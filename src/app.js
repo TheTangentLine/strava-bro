@@ -314,6 +314,13 @@ export function createApp() {
     return c.json(await profile(db, c.get('athleteId')));
   });
 
+  app.get('/api/history', async (c) => {
+    const { db, weekly } = svc(c);
+    const me = await db.one('SELECT share_opt_in AS sharing FROM athletes WHERE id = ?', c.get('athleteId'));
+    if (!me) return c.json({ error: 'Not signed in' }, 401);
+    return c.json(await weekly.historyFor(c.get('athleteId'), me.sharing === 1));
+  });
+
   app.get('/api/members', async (c) => {
     const result = await listMembers(svc(c).db, c.get('athleteId'));
     if (!result) return c.json({ error: 'Not signed in' }, 401);

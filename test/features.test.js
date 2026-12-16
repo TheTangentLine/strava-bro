@@ -283,6 +283,63 @@ test('the "Last week" card on the board', async () => {
   assert.equal(c.recap.you.rank, null);
 });
 
+test('winners: the Monday close records who won and who hit the target, for people who shared', async () => {
+  const rows = ctx.db.prepare('SELECT * FROM season_weeks ORDER BY athlete_id').all();
+  // Cy didn't share, so has no row.
+  assert.deepEqual(rows.map((r) => [r.athlete_id, r.week_start, r.won, r.hit]), [[11, prev.start, 1, 1], [12, prev.start, 0, 0]]);
+
+  const a = await ann('GET', '/api/history');
+  assert.equal(a.status, 200);
+  assert.equal(a.data.sharing, true);
+  assert.deepEqual(a.data.weeks, [{
+    start: new Date(prev.start).toISOString(),
+    end: new Date(prev.end).toISOString(),
+    winners: [{ key: a.data.tally[0].key, nickname: 'Ann', isYou: true }],
+    hadWinner: true,
+    members: 2,
+    reached: 1,
+    you: { won: true, hit: true },
+  }]);
+  assert.deepEqual(a.data.tally.map((t) => [t.nickname, t.isYou, t.rank, t.wins, t.hits, t.weeks]),
+    [['Ann', true, 1, 1, 1, 1], ['Ben', false, 2, 0, 0, 1]]);
+
+  // People who don't share see nobody.
+  assert.deepEqual((await cy('GET', '/api/history')).data, { sharing: false, weeks: [], tally: [] });
+  assert.equal((await fetch(`${ctx.base}/api/history`)).status, 401);
+});
+
+test('winners: all-time tally with ties, newest week first, people who stopped sharing are not named', async () => {
+  const { weekly } = ctx.services();
+  const ins = ctx.db.prepare('INSERT INTO season_weeks (week_start, season, athlete_id, won, hit) VALUES (?, ?, ?, ?, ?)');
+  const saved = ctx.db.prepare('SELECT * FROM season_weeks').all();
+  ctx.db.prepare('DELETE FROM season_weeks').run();
+  const w1 = currentWeek(TZ, Date.UTC(2025, 2, 5)).start; // years apart: nothing resets
+  const w2 = currentWeek(TZ, Date.UTC(2026, 2, 5)).start;
+  ins.run(w1, 2025, 11, 1, null); ins.run(w1, 2025, 12, 0, null);
+  ins.run(w2, 2026, 11, 0, 1); ins.run(w2, 2026, 12, 1, 1); ins.run(w2, 2026, 13, 0, 0);
+
+  const h = await weekly.historyFor(11, true);
+  assert.deepEqual(h.weeks.map((w) => [w.start, w.winners.map((p) => p.nickname), w.reached, w.members]),
+    [[new Date(w2).toISOString(), ['Ben'], 2, 3], [new Date(w1).toISOString(), ['Ann'], null, 2]]);
+  // Ann and Ben: one win each and one week on target each: same rank. Cy doesn't share now: not listed.
+  assert.deepEqual(h.tally.map((t) => [t.nickname, t.rank, t.wins, t.hits]), [['Ann', 1, 1, 1], ['Ben', 1, 1, 1]]);
+
+  // If Ben stops sharing, his win stays recorded but he isn't named.
+  ctx.db.prepare('UPDATE athletes SET share_opt_in = 0 WHERE id = 12').run();
+  const h2 = await weekly.historyFor(11, true);
+  assert.deepEqual(h2.weeks[0].winners, []);
+  assert.equal(h2.weeks[0].hadWinner, true);
+  assert.deepEqual(h2.tally.map((t) => t.nickname), ['Ann']);
+  ctx.db.prepare('UPDATE athletes SET share_opt_in = 1 WHERE id = 12').run();
+
+  // Old weeks aren't purged.
+  await ctx.services().sync.purge();
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM season_weeks').get().n, 5);
+
+  ctx.db.prepare('DELETE FROM season_weeks').run();
+  for (const r of saved) ins.run(r.week_start, r.season, r.athlete_id, r.won, r.hit);
+});
+
 test('People: everyone onboarded, names and sharing only; streaks only between people who share', async () => {
   // Someone who signed in but hasn't picked a name yet isn't listed.
   const start = await fetch(`${ctx.base}/auth/start`, {

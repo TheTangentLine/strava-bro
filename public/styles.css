@@ -294,7 +294,9 @@ input[type="text"]:focus { outline: none; border-color: rgb(255 255 255 / 0.45);
   padding: 4px 2px;
 }
 .board-header .title { display: flex; flex-direction: column; gap: 2px; }
-.board-header .actions { display: flex; gap: 8px; }
+.board-header .actions { display: flex; gap: 6px; flex: none; }
+.board-header .actions .icon-button { width: 40px; height: 40px; font-size: 18px; }
+.board .board-header h1 { font-size: 30px; white-space: nowrap; }
 .settings .board-header h1 { font-size: 22px; }
 
 .tabs {
@@ -747,3 +749,57 @@ input[type="text"]:focus { outline: none; border-color: rgb(255 255 255 / 0.45);
   .sc-mark { fill: CanvasText; }
   .sc-dot.you .sc-mark { fill: Highlight; }
 }
+
+/* ---------- Winners ---------- */
+.season-rows { list-style: none; margin: 0; padding: 0; }
+.season-row {
+  display: grid;
+  grid-template-columns: 22px 34px 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 0.5px solid rgb(255 255 255 / 0.12);
+}
+.season-row:first-child { border-top: 0; }
+.season-row > * { grid-area: auto; }
+.season-row .rank { color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; }
+.season-row .avatar { width: 34px; height: 34px; font-size: 13px; }
+.season-row .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.season-row.you .name { color: var(--lime); }
+.season-stat { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
+.season-stat.hits { color: var(--muted); }
+.season-stat.lead { color: var(--lime); }
+.season-stat.zero { opacity: 0.4; }
+
+.most-wins-who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.most-wins-who .winner-chip { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.most-wins-who .winner-chip .avatar { width: 40px; height: 40px; font-size: 15px; }
+.most-wins-count { margin-left: auto; font-size: 24px; font-weight: 800; color: var(--lime); font-variant-numeric: tabular-nums; }
+
+.winner-chip { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+.winner-chip .avatar { grid-area: auto; width: 28px; height: 28px; font-size: 11px; flex: none; }
+.winner-chip.you { color: var(--lime); }
+
+.calendar .month {
+  margin: 18px 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.calendar .month:first-child { margin-top: 0; }
+.week-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 0.5px solid rgb(255 255 255 / 0.12);
+}
+.month + .week-row { border-top: 0; }
+.week-row.live { border-top: 0; padding-top: 0; margin-bottom: 4px; }
+.week-row.live + .month { margin-top: 10px; }
+.week-row.won .week-dates strong { color: var(--lime); }
+.week-dates { display: flex; flex-direction: column; gap: 2px; }
+.week-winners { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; }

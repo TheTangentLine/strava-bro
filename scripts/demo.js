@@ -11,6 +11,7 @@ import { startHost } from '../dev/node-host.js';
 import { configFor } from '../src/config.js';
 import { currentWeek } from '../src/time.js';
 import { b64url } from '../src/push.js';
+import { seasonOf } from '../src/weekly.js';
 
 const lan = process.argv.includes('--lan');
 const port = Number(process.env.PORT) || 3000;
@@ -100,6 +101,18 @@ for (const [id, km, min, n, streak] of [[2, 27.4, 150, 4, 3], [3, 21.0, 230, 3, 
   db.prepare('UPDATE athletes SET target_streak = ? WHERE id = ?').run(streak, id);
 }
 db.prepare("INSERT INTO app_state (key, value) VALUES ('recap_week', ?)").run(String(week.start));
+
+// The season so far: 8 weeks of winners and target hits, matching the streaks above.
+const addSeasonWeek = db.prepare('INSERT INTO season_weeks (week_start, season, athlete_id, won, hit) VALUES (?, ?, ?, ?, ?)');
+const seasonHistory = [ // [winner, people who hit 20 km], most recent week first
+  [2, [2, 3, 5]], [5, [2, 5]], [2, [2]], [3, [3, 5]], [2, [2, 3]], [4, [2, 4, 5]], [5, [2, 5]], [2, [2, 3, 4]],
+];
+let seasonWeek = prevWeek;
+for (const [winner, hits] of seasonHistory) {
+  const season = seasonOf(config.timeZone, seasonWeek.start);
+  for (const id of [2, 3, 4, 5, 6]) addSeasonWeek.run(seasonWeek.start, season, id, id === winner ? 1 : 0, hits.includes(id) ? 1 : 0);
+  seasonWeek = currentWeek(config.timeZone, seasonWeek.start - 1);
+}
 
 const server = await startHost({ env, port, hostname: lan ? '0.0.0.0' : '127.0.0.1' });
 console.log(`\nDemo running at http://${host}:${port}`);

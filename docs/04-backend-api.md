@@ -36,6 +36,7 @@ flowchart LR
 | `POST` | `/api/target` | session | Propose a target (replaces a pending one) |
 | `POST` | `/api/target/vote` | session | Agree to or decline the pending proposal |
 | `POST` | `/api/target/withdraw` | session | Withdraw your pending proposal |
+| `GET` | `/api/history` | session | Every closed week's winner, and the all-time tally of wins |
 | `GET` | `/api/members` | session | Everyone in the group: names, sharing, joined date |
 | `GET` | `/api/push` | session | Whether push is set up, the VAPID public key, and your device count |
 | `POST` | `/api/push/subscribe` | session | Save this device's push subscription |
@@ -266,6 +267,27 @@ Body `{}`. Runs a full sync of this week for the caller.
 | 429 | `{ "error": "Already up to date.", "retryAfter": 42 }` (synced in the last 60 s) |
 | 502 | `{ "error": "Couldn't reach Strava. Try again in a bit." }` |
 
+### `GET /api/history`
+
+```json
+{
+  "sharing": true,
+  "weeks": [
+    {
+      "start": "2026-12-06T14:00:00.000Z", "end": "2026-12-13T14:00:00.000Z",
+      "winners": [{ "key": "25dc6f14d4be", "nickname": "Sam K.", "isYou": false }],
+      "hadWinner": true, "members": 5, "reached": 3,
+      "you": { "won": false, "hit": true }
+    }
+  ],
+  "tally": [{ "key": "25dc6f14d4be", "nickname": "Sam K.", "isYou": false, "rank": 1, "wins": 4, "hits": 7, "weeks": 8 }]
+}
+```
+
+- `weeks` is newest first. `reached` is `null` for a week with no target. `you` is `null` if you didn't share that week.
+- Only people sharing now are named, in `winners` and `tally`. `hadWinner` tells a week nobody ran apart from one whose winner stopped sharing.
+- If you don't share: `{ "sharing": false, "weeks": [], "tally": [] }`.
+
 ### `GET /api/members`
 
 ```json
@@ -368,6 +390,6 @@ There's no long-running server. `src/index.js` exports `fetch` and `scheduled`, 
 1. `*/15 * * * *`: `closeWeekIfNeeded()`, then `purge()`.
 2. `0 * * * *`: `closeWeekIfNeeded()`, `purge()`, then `reconcileSome({ budget: 35 })`, which re-syncs athletes not synced for `RECONCILE_HOURS` (6), oldest first, within the subrequest budget.
 
-`closeWeekIfNeeded()` runs once per week, on the first cron after Monday 00:00 in `LEADERBOARD_TZ`. It claims the week in `app_state` (`recap_week`), so two crons that overlap can't both close it. It writes each member's totals to `weekly_results`, updates streaks, and sends the recap push ("Ann won with 12.0 km. You: 2nd, 6.0 km. 1 of 2 hit 10 km."). The first cron after deploying only records the current week and sends nothing.
+`closeWeekIfNeeded()` runs once per week, on the first cron after Monday 00:00 in `LEADERBOARD_TZ`. It claims the week in `app_state` (`recap_week`), so two crons that overlap can't both close it. It writes each member's totals to `weekly_results`, records who won and who hit the target in `season_weeks`, updates streaks, and sends the recap push ("Ann won with 12.0 km. You: 2nd, 6.0 km. 1 of 2 hit 10 km."). The first cron after deploying only records the current week and sends nothing.
 
 `loadConfig(env)` runs on the first request or cron. If settings are missing, every request returns 500 and the log names the missing settings.

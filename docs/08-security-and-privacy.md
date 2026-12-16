@@ -44,6 +44,7 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 | "Only You" activities | **No** (not requested) | — | — |
 | Last week's totals and whether you hit the target (`weekly_results`) | Yes, for the Monday recap | Owner. Group sees them only if you shared then **and** share now. | 2 days after the week ends (9 days at most after the activity) |
 | Streak (weeks in a row on target) | A single number, no history | Group, if you share | Until you leave |
+| Whether you won each week and hit the target | Two yes/no flags per week, no distances | Group, if you share | Until you leave |
 | Push subscription (endpoint and keys from your phone) | Only if you turn notifications on | Server only | Until you turn them off, sign out, or the push service says it's gone |
 
 ## Consent design
@@ -59,6 +60,6 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 >
 > **Who sees what:** everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals and streak. Only you see your individual activities.
 >
-> **How long:** activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number. Disconnecting deletes everything straight away.
+> **How long:** activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Disconnecting deletes everything straight away.
 >
 > **Where:** on Cloudflare (Workers and D1), which hosts the app. Cloudflare's own backups of the database expire after 7 days.

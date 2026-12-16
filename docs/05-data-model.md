@@ -165,6 +165,19 @@ CREATE TABLE overtake_notices (           -- throttle: when athlete_id was last 
 
 `app_state` also holds `recap_week`: the start of the last week that was closed.
 
+`migrations/0004_season.sql` adds the weekly winners history (the Winners screen):
+
+```sql
+CREATE TABLE season_weeks (               -- one row per person who shared, per closed week
+  week_start  INTEGER NOT NULL,
+  season      INTEGER NOT NULL,           -- calendar year the week starts in (LEADERBOARD_TZ), for grouping
+  athlete_id  INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  won         INTEGER NOT NULL,           -- most distance that week (ties all win)
+  hit         INTEGER,                    -- hit the target: 1, 0, or NULL with no target
+  PRIMARY KEY (week_start, athlete_id)
+);
+```
+
 ## Mapping Strava fields to columns
 
 | Column | Strava field (`SummaryActivity` / `DetailedActivity`) | Notes |
@@ -188,6 +201,7 @@ Skip any activity where `private === true` or `visibility === 'only_me'`, and an
 | Pending logins | 15 minutes, or collected | `purge()`, `/auth/status`, callback |
 | Weekly results | 2 days after their week ends | `purge()`, disconnect cascade |
 | Streak counter | The person disconnects | Disconnect deletes the athlete row |
+| Weekly winners (`season_weeks`: won / hit flags) | The person disconnects | Disconnect cascade |
 | Push subscriptions | Turned off, sign out, disconnect, or the push service returns 404/410 | `/api/push/unsubscribe`, cascade, `push.notify()` |
 | Overtake notices | The person disconnects (one row per pair, overwritten) | Cascade |
 

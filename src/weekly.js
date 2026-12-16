@@ -1,7 +1,7 @@
 // Closing the week: on Monday 00:00 (LEADERBOARD_TZ), before the purge deletes last week's
 // activities, save everyone's totals for the "Last week" card, update target streaks, and
 // send the recap notification. See docs/11-cloudflare-workers.md.
-import { currentWeek } from './time.js';
+import { currentWeek, localParts } from './time.js';
 import { athleteKey, sportFilter } from './leaderboard.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -9,6 +9,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const RECAP_KEEP_MS = 2 * DAY_MS;
 const RECAP_WEEK_KEY = 'recap_week';
 const ROWS_PER_INSERT = 10; // 9 columns × 10 = 90 bound parameters, under D1's 100
+const SEASON_ROWS_PER_INSERT = 20; // 5 columns × 20 = 100
+
+/** The calendar year (in the leaderboard's time zone) a week starts in, stored for grouping. */
+export const seasonOf = (timeZone, weekStart) => localParts(timeZone, weekStart).year;
 
 export const formatKm = (m) => `${(m / 1000).toFixed(1)} km`;
 const formatValue = (metric, v) => (metric === 'distance'
@@ -76,6 +80,17 @@ export function createWeekly({ config, db, push, log = console }) {
         ? db.stmt(`UPDATE athletes SET target_streak = CASE WHEN id IN (${hitIds.map(() => '?').join(', ')})
                      THEN target_streak + 1 ELSE 0 END WHERE created_at < ?`, ...hitIds, prev.end)
         : db.stmt('UPDATE athletes SET target_streak = 0 WHERE created_at < ?', prev.end));
+    }
+    // Winners history: one row for everyone who shared, with whether they won and hit the target.
+    const shared = rankByDistance(totals.filter((t) => t.shared === 1));
+    const won = new Set(shared[0]?.distance > 0 ? shared.filter((r) => r.rank === 1).map((r) => r.id) : []);
+    const season = seasonOf(config.timeZone, prev.start);
+    for (let i = 0; i < shared.length; i += SEASON_ROWS_PER_INSERT) {
+      const chunk = shared.slice(i, i + SEASON_ROWS_PER_INSERT);
+      statements.push(db.stmt(
+        `INSERT OR IGNORE INTO season_weeks (week_start, season, athlete_id, won, hit)
+         VALUES ${chunk.map(() => '(?, ?, ?, ?, ?)').join(', ')}`,
+        ...chunk.flatMap((t) => [prev.start, season, t.id, won.has(t.id) ? 1 : 0, hit(t)])));
     }
     await db.batch(statements);
 
@@ -154,5 +169,58 @@ export function createWeekly({ config, db, push, log = console }) {
     };
   }
 
-  return { closeWeekIfNeeded, recapFor };
+  /**
+   * The Winners screen: every closed week with its winner(s) and how many hit the target, plus an
+   * all-time tally of wins. For people who share; only people sharing now are named.
+   */
+  async function historyFor(viewerId, viewerSharing) {
+    if (!viewerSharing) return { sharing: false, weeks: [], tally: [] };
+    const rows = await db.all(`
+      SELECT s.week_start AS weekStart, s.athlete_id AS id, s.won, s.hit,
+             a.nickname, a.share_opt_in AS sharingNow
+        FROM season_weeks s JOIN athletes a ON a.id = s.athlete_id
+       ORDER BY s.week_start DESC`);
+
+    const person = (r) => ({ key: athleteKey(r.id), nickname: r.nickname, isYou: r.id === viewerId });
+    const byWeek = new Map();
+    const tally = new Map();
+    for (const r of rows) {
+      if (!byWeek.has(r.weekStart)) byWeek.set(r.weekStart, []);
+      byWeek.get(r.weekStart).push(r);
+      if (r.sharingNow !== 1 && r.id !== viewerId) continue;
+      const t = tally.get(r.id) ?? { ...person(r), wins: 0, hits: 0, weeks: 0 };
+      t.wins += r.won;
+      t.hits += r.hit === 1 ? 1 : 0;
+      t.weeks += 1;
+      tally.set(r.id, t);
+    }
+
+    const weeks = [...byWeek].map(([weekStart, list]) => {
+      const week = currentWeek(config.timeZone, weekStart);
+      const hadTarget = list.some((r) => r.hit !== null);
+      const me = list.find((r) => r.id === viewerId);
+      return {
+        start: new Date(week.start).toISOString(),
+        end: new Date(week.end).toISOString(),
+        winners: list.filter((r) => r.won === 1 && (r.sharingNow === 1 || r.id === viewerId)).map(person),
+        hadWinner: list.some((r) => r.won === 1),
+        members: list.length,
+        reached: hadTarget ? list.filter((r) => r.hit === 1).length : null,
+        you: me ? { won: me.won === 1, hit: me.hit === null ? null : me.hit === 1 } : null,
+      };
+    });
+
+    const sorted = [...tally.values()].sort((a, b) => (b.wins - a.wins) || (b.hits - a.hits) || a.nickname.localeCompare(b.nickname));
+    let rank = 0;
+    return {
+      sharing: true,
+      weeks,
+      tally: sorted.map((t, i) => {
+        if (i === 0 || t.wins !== sorted[i - 1].wins || t.hits !== sorted[i - 1].hits) rank = i + 1;
+        return { ...t, rank };
+      }),
+    };
+  }
+
+  return { closeWeekIfNeeded, recapFor, historyFor };
 }

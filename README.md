@@ -5,7 +5,7 @@ A private weekly leaderboard for a group of friends who all use Strava and iPhon
 - **Frontend:** a web app your friends add to their iPhone Home Screen. No App Store, no Mac, no fees.
 - **Backend:** a Cloudflare Worker with a D1 (SQLite) database, on the free plan. Always on, HTTPS built in, nothing to run at home.
 - **Data:** pulled from the Strava API with each friend's permission. Only this week's totals are shared, and only by people who opt in.
-- **Extras:** a group target everyone agrees to, streaks for weeks in a row on target, a Monday recap of last week, and push notifications when someone passes you.
+- **Extras:** a group target everyone agrees to, a history of every week's winner, streaks for weeks in a row on target, a Monday recap of last week, and push notifications when someone passes you.
 
 > **About the name:** Strava's brand guidelines don't allow "Strava" in your app's name. "Weekly Leaderboard" is a placeholder, so pick your own.
 
@@ -42,6 +42,12 @@ Everyone sharing, ranked, with a marker at the target. A ✓ means they reached 
 One dot per person: moving time across, distance up, so pace shows at a glance. Your dot is lime, with the target as a dashed line. Tap a dot for distance, time and pace.
 
 <p align="center"><img src="docs/screenshots/chart.jpg" width="300" alt="Scatter chart of distance against moving time, one labelled dot per person, with a dashed target line"></p>
+
+### Winners
+
+Tap 📅 for every week's winner, month by month, and who has won the most.
+
+<p align="center"><img src="docs/screenshots/winners.jpg" width="300" alt="Winners: most wins summary and each week's winner by month"></p>
 
 ### Time
 
