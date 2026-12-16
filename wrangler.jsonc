@@ -1,0 +1,43 @@
+// Cloudflare Workers + D1 configuration. See docs/11-cloudflare-workers.md.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "weekly-leaderboard", // becomes weekly-leaderboard.<your-subdomain>.workers.dev
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"], // node:crypto for hashing and random tokens
+
+  // public/ is served straight from Cloudflare's edge. Only these paths run the Worker
+  // first; anything else runs it only when there's no file.
+  "assets": {
+    "directory": "./public",
+    "run_worker_first": ["/api/*", "/auth/*", "/webhook", "/healthz"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "leaderboard",
+      // Paste the id `npx wrangler d1 create leaderboard` prints. Local dev works without it.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Times are UTC. The first must match PURGE_CRON in src/jobs.js; the second runs the
+  // catch-up (and a purge), a few athletes per run within the subrequest budget.
+  "triggers": {
+    "crons": ["*/15 * * * *", "0 * * * *"]
+  },
+
+  // Not secret. Secrets (STRAVA_CLIENT_SECRET, STRAVA_WEBHOOK_VERIFY_TOKEN, INVITE_CODE)
+  // go in with `npx wrangler secret put`, and in .dev.vars for local development.
+  "vars": {
+    "BASE_URL": "https://weekly-leaderboard.example.workers.dev",
+    "STRAVA_CLIENT_ID": "",
+    "LEADERBOARD_TZ": "Australia/Brisbane",
+    "STRAVA_SUBSCRIPTION_ID": "", // fill in after `npm run webhook:create`, then deploy again
+    "RECONCILE_HOURS": "6"
+  },
+
+  "observability": { "enabled": true } // logs in the Cloudflare dashboard
+}

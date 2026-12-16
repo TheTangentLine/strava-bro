@@ -1,0 +1,7 @@
+# Local settings for `npm run dev` (wrangler dev). Copy to .dev.vars, which git ignores.
+# Values here override "vars" in wrangler.jsonc. On Cloudflare, use `npx wrangler secret put`.
+BASE_URL=http://localhost:8787
+STRAVA_CLIENT_ID=12345
+STRAVA_CLIENT_SECRET=from-strava.com/settings/api
+STRAVA_WEBHOOK_VERIFY_TOKEN=run-openssl-rand-hex-16
+INVITE_CODE=blue-otter-42

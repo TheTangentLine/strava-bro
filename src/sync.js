@@ -1,0 +1,183 @@
+// Full syncs, webhook events, purge and catch-up. See docs/02-flows.md.
+import { currentWeek } from './time.js';
+import { isTracked } from './leaderboard.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const PENDING_TTL_MS = 15 * 60 * 1000;
+export const SESSION_IDLE_MS = 180 * DAY_MS;
+export const CACHE_LIMIT_MS = 7 * DAY_MS;
+export const INVITE_WINDOW_MS = 60 * 60 * 1000;
+
+/** Subrequests one athlete's catch-up can use: token read, refresh (3), list, check, batch. */
+export const CALLS_PER_SYNC = 10;
+
+/** Maps a Strava activity to a row, or null if it must not be stored (private, or not a run or walk). */
+export function toActivityRow(a, athleteId, now = Date.now()) {
+  if (!a || a.private === true || a.visibility === 'only_me') return null;
+  const sportType = String(a.sport_type || a.type || '');
+  if (!isTracked(sportType)) return null;
+  const startDate = Date.parse(a.start_date);
+  const id = Number(a.id);
+  if (!Number.isFinite(startDate) || !Number.isSafeInteger(id)) return null;
+  return {
+    id,
+    athleteId,
+    name: String(a.name ?? '').slice(0, 200),
+    sportType,
+    startDate,
+    distance: Number(a.distance) || 0,
+    movingTime: Math.round(Number(a.moving_time) || 0),
+    fetchedAt: now,
+  };
+}
+
+// D1 allows 100 bound parameters per statement: 12 rows × 8 columns = 96.
+const ROWS_PER_INSERT = 12;
+const UPSERT_TAIL = `
+  ON CONFLICT(id) DO UPDATE SET
+    athlete_id  = excluded.athlete_id,
+    name        = excluded.name,
+    sport_type  = excluded.sport_type,
+    start_date  = excluded.start_date,
+    distance    = excluded.distance,
+    moving_time = excluded.moving_time,
+    fetched_at  = excluded.fetched_at`;
+
+/** Statements that insert or update activity rows, 12 rows to a statement. */
+export function upsertActivities(db, rows) {
+  const out = [];
+  for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
+    const chunk = rows.slice(i, i + ROWS_PER_INSERT);
+    const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const params = chunk.flatMap((r) => [
+      r.id, r.athleteId, r.name, r.sportType, r.startDate, r.distance, r.movingTime, r.fetchedAt,
+    ]);
+    out.push(db.stmt(
+      `INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, fetched_at)
+       VALUES ${values} ${UPSERT_TAIL}`,
+      ...params,
+    ));
+  }
+  return out;
+}
+
+export function createSync({ config, db, strava, log = console }) {
+  const week = () => currentWeek(config.timeZone);
+  const athleteExists = async (id) => !!(await db.one('SELECT 1 AS ok FROM athletes WHERE id = ?', id));
+  const deleteActivity = (id, athleteId) =>
+    db.run('DELETE FROM activities WHERE id = ? AND athlete_id = ?', id, athleteId);
+
+  /** Replaces this week's rows for one athlete with what Strava has. Returns the count. */
+  async function syncAthlete(athleteId) {
+    const w = week();
+    const list = await strava.listActivitiesAfter(athleteId, Math.floor(w.start / 1000) - 1);
+    const now = Date.now();
+    const rows = list
+      .map((a) => toActivityRow(a, athleteId, now))
+      .filter((r) => r && r.startDate >= w.start && r.startDate < w.end);
+    // The athlete may have been deleted while we waited on Strava.
+    if (!(await athleteExists(athleteId))) return 0;
+    // One batch is one transaction: readers see the old week or the new one, never half.
+    await db.batch([
+      db.stmt('DELETE FROM activities WHERE athlete_id = ? AND start_date >= ? AND start_date < ?',
+        athleteId, w.start, w.end),
+      ...upsertActivities(db, rows),
+      db.stmt('UPDATE athletes SET last_sync_at = ? WHERE id = ?', Date.now(), athleteId),
+    ]);
+    return rows.length;
+  }
+
+  /** Handles one Strava webhook event. Safe to run more than once, and out of order. */
+  async function handleEvent(event) {
+    const { object_type: type, aspect_type: aspect, object_id: rawId, owner_id: ownerId } = event ?? {};
+    const objectId = Number(rawId);
+
+    if (type === 'athlete') {
+      if (String(event.updates?.authorized) === 'false') {
+        const id = Number(ownerId ?? rawId);
+        if (!Number.isSafeInteger(id)) return;
+        // Cascades to activities, sessions and votes.
+        const { changes } = await db.run('DELETE FROM athletes WHERE id = ?', id);
+        if (changes) log.info('Athlete deauthorised the app; deleted their data');
+      }
+      return;
+    }
+    if (type !== 'activity' || !Number.isSafeInteger(objectId)) return;
+
+    const athleteId = Number(ownerId);
+    if (!Number.isSafeInteger(athleteId) || !(await athleteExists(athleteId))) return; // unknown owner
+
+    if (aspect === 'delete') {
+      await deleteActivity(objectId, athleteId);
+      return;
+    }
+    if (aspect !== 'create' && aspect !== 'update') return;
+
+    let activity;
+    try {
+      activity = await strava.getActivity(athleteId, objectId);
+    } catch (err) {
+      if (err.status === 404 || err.status === 403) {
+        await deleteActivity(objectId, athleteId);
+        return;
+      }
+      throw err;
+    }
+
+    const w = week();
+    const row = toActivityRow(activity, athleteId);
+    if (row && row.startDate >= w.start && row.startDate < w.end) {
+      if (!(await athleteExists(athleteId))) return;
+      await db.batch(upsertActivities(db, [row]));
+    } else {
+      await deleteActivity(objectId, athleteId);
+    }
+  }
+
+  /** Deletes data past its retention limit, in one batch. */
+  async function purge(now = Date.now()) {
+    const { start } = currentWeek(config.timeZone, now);
+    const [a, p, s, i] = await db.batch([
+      db.stmt('DELETE FROM activities WHERE start_date < ? OR fetched_at < ?', start, now - CACHE_LIMIT_MS),
+      db.stmt('DELETE FROM pending_logins WHERE created_at < ?', now - PENDING_TTL_MS),
+      db.stmt('DELETE FROM sessions WHERE last_seen_at < ?', now - SESSION_IDLE_MS),
+      db.stmt('DELETE FROM invite_failures WHERE at < ?', now - INVITE_WINDOW_MS),
+    ]);
+    const result = { activities: a.changes, pending: p.changes, sessions: s.changes, inviteFailures: i.changes };
+    if (result.activities || result.sessions) {
+      log.info(`Purge: ${result.activities} activities, ${result.pending} pending logins, ${result.sessions} sessions`);
+    }
+    return result;
+  }
+
+  /**
+   * Catch-up: re-syncs athletes not synced in the last RECONCILE_HOURS, oldest first,
+   * until `budget` subrequests (shared with everything else in this invocation) are used.
+   * The next run carries on where this one stopped.
+   */
+  async function reconcileSome({ budget = 35, now = Date.now() } = {}) {
+    const due = await db.all(
+      `SELECT id FROM athletes
+        WHERE last_sync_at IS NULL OR last_sync_at < ?
+        ORDER BY COALESCE(last_sync_at, 0), id`,
+      now - config.reconcileHours * 60 * 60 * 1000,
+    );
+    let ok = 0;
+    let failed = 0;
+    for (const { id } of due) {
+      if (db.budget.used + CALLS_PER_SYNC > budget) break;
+      try {
+        await syncAthlete(id);
+        ok++;
+      } catch (err) {
+        failed++;
+        log.error(`Catch-up sync failed for an athlete: ${err.message}`);
+      }
+    }
+    const left = due.length - ok - failed;
+    if (ok || failed || left) log.info(`Catch-up: ${ok} synced, ${failed} failed, ${left} left for the next run`);
+    return { ok, failed, left };
+  }
+
+  return { syncAthlete, handleEvent, purge, reconcileSome };
+}
