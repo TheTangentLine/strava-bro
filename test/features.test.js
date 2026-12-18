@@ -222,10 +222,10 @@ test('a device the push service says is gone (410) is removed', async () => {
 });
 
 test('Monday: the week closes once, with a recap, streaks and notifications', async () => {
-  // Pretend last week was the one being tracked, with a 10 km target.
+  // Pretend last week was the one being tracked, with a 10 km run target.
   ctx.db.prepare("UPDATE app_state SET value = ? WHERE key = 'recap_week'").run(String(prev.start));
   ctx.db.prepare("DELETE FROM targets").run();
-  ctx.db.prepare("INSERT INTO targets (metric, value, proposed_by, status, created_at, decided_at) VALUES ('distance', 10000, 11, 'active', 0, 0)").run();
+  ctx.db.prepare("INSERT INTO targets (metric, value, run_value, proposed_by, status, created_at, decided_at) VALUES ('distance', 10000, 10000, 11, 'active', 0, 0)").run();
   ctx.db.prepare('UPDATE athletes SET created_at = ?').run(prev.start - 1000);
   ctx.db.prepare('UPDATE athletes SET target_streak = 2 WHERE id = 11').run();
   ctx.db.prepare('UPDATE athletes SET target_streak = 4 WHERE id = 12').run();
@@ -250,9 +250,9 @@ test('Monday: the week closes once, with a recap, streaks and notifications', as
 
   const annMsg = decrypt(annPhone, pushesTo(annPhone).at(-1).body);
   assert.equal(annMsg.title, 'Last week');
-  assert.match(annMsg.body, /You won with 12\.0 km! 1 of 2 hit 10 km\. 3-week streak\./);
+  assert.match(annMsg.body, /You won with 12\.0 km! 1 of 2 hit 10 km run\. 3-week streak\./);
   const benMsg = decrypt(benPhone, pushesTo(benPhone).at(-1).body);
-  assert.match(benMsg.body, /Ann won with 12\.0 km\. You: 2nd, 6\.0 km\. 1 of 2 hit 10 km\./);
+  assert.match(benMsg.body, /Ann won with 12\.0 km\. You: 2nd, 6\.0 km\. 1 of 2 hit 10 km run\./);
   assert.equal(pushed.length - sentBefore, 2);
 
   // Running again changes nothing.
@@ -264,7 +264,7 @@ test('Monday: the week closes once, with a recap, streaks and notifications', as
 test('the "Last week" card on the board', async () => {
   const a = (await ann('GET', '/api/leaderboard')).data;
   assert.equal(a.recap.week.start, new Date(prev.start).toISOString());
-  assert.deepEqual(a.recap.target, { metric: 'distance', value: 10000 });
+  assert.deepEqual(a.recap.target, { run: 10000, walk: 0, total: 0 });
   assert.deepEqual(a.recap.winners.map((w) => [w.nickname, w.isYou]), [['Ann', true]]);
   assert.equal(a.recap.members, 2);
   assert.equal(a.recap.reached, 1);
@@ -351,6 +351,7 @@ test('People: everyone onboarded, names and sharing only; streaks only between p
 
   const a = await ann('GET', '/api/members');
   assert.equal(a.status, 200);
+  assert.equal(a.data.inviteCode, 'code'); // the room code, to invite a friend
   assert.equal(a.data.sharing, true);
   assert.deepEqual(a.data.members.map((m) => [m.nickname, m.isYou, m.sharing, m.streak]),
     [['Ann', true, true, 3], ['Ben', false, true, 0], ['Cy', false, false, null]]);

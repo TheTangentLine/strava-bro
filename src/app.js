@@ -11,6 +11,7 @@ import { buildLeaderboard, listMembers } from './leaderboard.js';
 import { currentWeek } from './time.js';
 import { defaultNickname, cleanNickname } from './names.js';
 import { TargetError } from './targets.js';
+import { goalHit } from './goal.js';
 import { cleanSubscription } from './push.js';
 
 const SESSION_MAX_AGE_S = 180 * 24 * 60 * 60;
@@ -322,9 +323,11 @@ export function createApp() {
   });
 
   app.get('/api/members', async (c) => {
-    const result = await listMembers(svc(c).db, c.get('athleteId'));
+    const { db, config } = svc(c);
+    const result = await listMembers(db, c.get('athleteId'));
     if (!result) return c.json({ error: 'Not signed in' }, 401);
-    return c.json(result);
+    // Members can see the invite code, to bring in a friend.
+    return c.json({ ...result, inviteCode: config.inviteCode });
   });
 
   app.get('/api/leaderboard', async (c) => {
@@ -341,10 +344,9 @@ export function createApp() {
     if (target.active) {
       // Progress always counts runs and walks together, whatever sport filter is on.
       const all = board.sport === 'all' ? board : await buildLeaderboard(db, { ...opts, sport: 'all' });
-      const { metric, value } = target.active;
-      const reached = all.entries.filter((e) => e[metric] >= value);
+      const reached = all.entries.filter((e) => goalHit(target.active, e));
       Object.assign(target.active, {
-        you: all.me[metric],
+        you: { run: all.me.runDistance, walk: all.me.walkDistance },
         members: all.entries.length,
         reached: reached.length,
         reachedKeys: reached.map((e) => e.key),

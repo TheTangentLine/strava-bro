@@ -803,3 +803,28 @@ input[type="text"]:focus { outline: none; border-color: rgb(255 255 255 / 0.45);
 .week-winners { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; }
 
 .chart-link { text-decoration: none; display: block; width: 100%; text-align: center; color: var(--lime); font-weight: 600; border-top: 0.5px solid rgb(255 255 255 / 0.1); border-radius: 0; }
+
+.tabs.three { grid-template-columns: repeat(3, 1fr); }
+.card-title { font-size: 17px; font-weight: 600; }
+
+/* ---------- Run + walk target ---------- */
+.goal-part { display: flex; flex-direction: column; gap: 6px; }
+.goal-part-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-weight: 600; }
+.goal-done { color: var(--lime); }
+.vote.declined { opacity: 0.6; }
+.vote.declined .vote-mark { color: var(--danger); }
+
+/* ---------- Room code ---------- */
+.room-code-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.room-code-value {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--lime);
+  user-select: all;
+  -webkit-user-select: all;
+  overflow-wrap: anywhere;
+}
+.small-button { width: auto; min-height: 40px; padding: 0 18px; flex: none; }
+.target-value.two-part { font-size: 25px; }

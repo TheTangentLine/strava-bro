@@ -157,9 +157,9 @@ try {
   });
 
   await check('group target: propose, then active (only member)', async () => {
-    const r = await call('POST', '/api/target', { metric: 'distance', value: 20_000 });
+    const r = await call('POST', '/api/target', { run: 10_000, walk: 5_000 });
     assert.equal(r.status, 200, r.text);
-    assert.equal(r.data.active?.value, 20_000);
+    assert.deepEqual([r.data.active?.run, r.data.active?.walk], [10_000, 5_000]);
   });
 
   await check('cron triggers: purge and catch-up', async () => {

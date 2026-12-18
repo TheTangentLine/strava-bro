@@ -1,7 +1,8 @@
-// The group target: propose, re-set, agree, decline, withdraw. Fresh Worker and database.
+// The group target (run km + walk km): propose, re-set, majority votes, decline, withdraw. Fresh Worker and database.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestApp } from './harness.js';
+import { startTestApp, insertActivity } from './harness.js';
+import { currentWeek } from '../src/time.js';
 
 let ctx;
 let base;
@@ -56,11 +57,13 @@ test('setup: three sharing members and one who does not share', async () => {
 
 test('validation', async () => {
   for (const body of [
-    { metric: 'distance', value: 500 },
-    { metric: 'distance', value: 2_000_000 },
-    { metric: 'distance', value: '30000' },
-    { metric: 'elevation', value: 1000 },
-    { metric: 'movingTime', value: 60 },
+    {},
+    { run: 0, walk: 0 },
+    { run: 500 },
+    { run: 600_000 },
+    { walk: '5000' },
+    { run: 10_000, walk: -1 },
+    { metric: 'distance', value: 30_000 }, // the old shape
   ]) {
     const r = await sam('POST', '/api/target', body);
     assert.equal(r.status, 400, JSON.stringify(body));
@@ -68,61 +71,71 @@ test('validation', async () => {
 });
 
 test('someone who does not share cannot propose or vote, and sees no proposal', async () => {
-  assert.equal((await priv('POST', '/api/target', { metric: 'distance', value: 30 * KM })).status, 403);
+  assert.equal((await priv('POST', '/api/target', { run: 10 * KM })).status, 403);
 });
 
-test('propose: pending until everyone sharing agrees', async () => {
-  const r = await sam('POST', '/api/target', { metric: 'distance', value: 30 * KM });
+test('propose: pending until more than half of the people sharing agree', async () => {
+  const r = await sam('POST', '/api/target', { run: 10 * KM, walk: 5 * KM });
   assert.equal(r.status, 200);
   assert.equal(r.data.active, null);
-  assert.equal(r.data.pending.value, 30 * KM);
-  assert.equal(r.data.pending.proposedBy, 'You');
-  assert.equal(r.data.pending.youAgreed, true);
-  assert.deepEqual(r.data.pending.votes.map((v) => [v.nickname, v.agreed]), [['Alex', false], ['Jo', false], ['Sam', true]]);
+  const p = r.data.pending;
+  assert.deepEqual([p.run, p.walk, p.total], [10 * KM, 5 * KM, 0]);
+  assert.equal(p.proposedBy, 'You');
+  assert.equal(p.yourVote, 'agree');
+  assert.deepEqual([p.agrees, p.declines, p.needed, p.members], [1, 0, 2, 3]);
+  assert.deepEqual(p.votes.map((v) => [v.nickname, v.vote]), [['Alex', null], ['Jo', null], ['Sam', 'agree']]);
 
   const seenByAlex = await alex('GET', '/api/target');
   assert.equal(seenByAlex.data.pending.proposedBy, 'Sam');
-  assert.equal(seenByAlex.data.pending.youAgreed, false);
+  assert.equal(seenByAlex.data.pending.yourVote, null);
   assert.equal(seenByAlex.data.pending.canWithdraw, false);
   assert.equal((await priv('GET', '/api/target')).data.pending, null);
 
-  const id = r.data.pending.id;
-  const afterAlex = await alex('POST', '/api/target/vote', { id, vote: 'agree' });
-  assert.equal(afterAlex.data.active, null);
-  const afterJo = await jo('POST', '/api/target/vote', { id, vote: 'agree' });
-  assert.deepEqual({ metric: afterJo.data.active.metric, value: afterJo.data.active.value }, { metric: 'distance', value: 30 * KM });
-  assert.equal(afterJo.data.pending, null);
+  // 2 of 3 is more than half: it goes live without Jo.
+  const afterAlex = await alex('POST', '/api/target/vote', { id: p.id, vote: 'agree' });
+  assert.deepEqual([afterAlex.data.active.run, afterAlex.data.active.walk, afterAlex.data.active.total], [10 * KM, 5 * KM, 0]);
+  assert.equal(afterAlex.data.pending, null);
 
   // Everyone, including people who don't share, sees the active target on the board.
   const board = await priv('GET', '/api/leaderboard');
-  assert.equal(board.data.target.active.value, 30 * KM);
+  assert.equal(board.data.target.active.run, 10 * KM);
+  assert.deepEqual(board.data.target.active.you, { run: 0, walk: 0 });
 });
 
 test('re-set: the active target stays until the new one is agreed', async () => {
-  const first = await alex('POST', '/api/target', { metric: 'movingTime', value: 4 * 3600 });
-  const second = await jo('POST', '/api/target', { metric: 'movingTime', value: 5 * 3600 }); // replaces Alex's
+  const first = await alex('POST', '/api/target', { run: 20 * KM });
+  const second = await jo('POST', '/api/target', { walk: 10 * KM }); // replaces Alex's
   assert.notEqual(second.data.pending.id, first.data.pending.id);
-  assert.equal(second.data.active.value, 30 * KM);
+  assert.equal(second.data.active.run, 10 * KM);
 
   // A vote on the replaced proposal is refused.
   assert.equal((await sam('POST', '/api/target/vote', { id: first.data.pending.id, vote: 'agree' })).status, 409);
 
-  const id = second.data.pending.id;
-  await sam('POST', '/api/target/vote', { id, vote: 'agree' });
-  const done = await alex('POST', '/api/target/vote', { id, vote: 'agree' });
-  assert.deepEqual([done.data.active.metric, done.data.active.value], ['movingTime', 5 * 3600]);
+  const done = await sam('POST', '/api/target/vote', { id: second.data.pending.id, vote: 'agree' });
+  assert.deepEqual([done.data.active.run, done.data.active.walk], [0, 10 * KM]);
 });
 
-test('one decline cancels the proposal', async () => {
-  const r = await sam('POST', '/api/target', { metric: 'distance', value: 50 * KM });
-  const d = await alex('POST', '/api/target/vote', { id: r.data.pending.id, vote: 'decline' });
+test('a decline is a vote, which you can change; a proposal fails once a majority is out of reach', async () => {
+  const r = await sam('POST', '/api/target', { run: 30 * KM });
+  const id = r.data.pending.id;
+  const d = await alex('POST', '/api/target/vote', { id, vote: 'decline' });
   assert.equal(d.data.declined, true);
-  assert.equal(d.data.pending, null);
-  assert.equal(d.data.active.metric, 'movingTime');
+  assert.deepEqual([d.data.pending.agrees, d.data.pending.declines, d.data.pending.yourVote], [1, 1, 'decline']);
+  assert.deepEqual(d.data.pending.votes.map((v) => [v.nickname, v.vote]), [['Alex', 'decline'], ['Jo', null], ['Sam', 'agree']]);
+  // Alex changes their mind: 2 of 3 agree.
+  const a = await alex('POST', '/api/target/vote', { id, vote: 'agree' });
+  assert.equal(a.data.active.run, 30 * KM);
+
+  // Two of three decline: it can't reach a majority, so it's dropped. The target stays.
+  const r2 = await sam('POST', '/api/target', { run: 40 * KM });
+  await alex('POST', '/api/target/vote', { id: r2.data.pending.id, vote: 'decline' });
+  const out = await jo('POST', '/api/target/vote', { id: r2.data.pending.id, vote: 'decline' });
+  assert.equal(out.data.pending, null);
+  assert.equal(out.data.active.run, 30 * KM);
 });
 
 test('only the proposer can withdraw', async () => {
-  const r = await sam('POST', '/api/target', { metric: 'distance', value: 20 * KM });
+  const r = await sam('POST', '/api/target', { walk: 20 * KM });
   const id = r.data.pending.id;
   assert.equal((await alex('POST', '/api/target/withdraw', { id })).status, 403);
   const w = await sam('POST', '/api/target/withdraw', { id });
@@ -131,49 +144,69 @@ test('only the proposer can withdraw', async () => {
 });
 
 test('proposing the current target again is refused', async () => {
-  const r = await sam('POST', '/api/target', { metric: 'movingTime', value: 5 * 3600 });
+  const r = await sam('POST', '/api/target', { run: 30 * KM, walk: 0 });
   assert.equal(r.status, 409);
 });
 
-test('someone who stops sharing no longer holds a proposal up; someone new must agree', async () => {
-  const r = await sam('POST', '/api/target', { metric: 'distance', value: 25 * KM });
+test('the majority follows who is sharing right now', async () => {
+  const r = await sam('POST', '/api/target', { run: 25 * KM });
   const id = r.data.pending.id;
-  await alex('POST', '/api/target/vote', { id, vote: 'agree' });
-
-  // Priv starts sharing: now they need to agree too.
+  // Priv starts sharing: 4 people, so it needs 3.
   await priv('POST', '/api/me', { nickname: 'Priv', shareOptIn: true });
-  await jo('POST', '/api/target/vote', { id, vote: 'agree' });
-  assert.equal((await jo('GET', '/api/target')).data.active.metric, 'movingTime');
+  const two = await alex('POST', '/api/target/vote', { id, vote: 'agree' });
+  assert.deepEqual([two.data.pending.agrees, two.data.pending.needed], [2, 3]);
 
-  // Priv stops sharing again: everyone left has agreed, so it goes live.
+  // Priv stops sharing again: 2 of 3 is enough, so it goes live.
   await priv('POST', '/api/me', { nickname: 'Priv', shareOptIn: false });
   const now = await sam('GET', '/api/target');
-  assert.deepEqual([now.data.active.metric, now.data.active.value], ['distance', 25 * KM]);
+  assert.equal(now.data.active.run, 25 * KM);
 });
 
-test('values are rounded to 100 m or a whole minute', async () => {
-  const r = await sam('POST', '/api/target', { metric: 'distance', value: 12_345 });
-  assert.equal(r.data.pending.value, 12_300);
+test('values are rounded to 100 m', async () => {
+  const r = await sam('POST', '/api/target', { run: 12_345, walk: 4_960 });
+  assert.deepEqual([r.data.pending.run, r.data.pending.walk], [12_300, 5_000]);
   await sam('POST', '/api/target/withdraw', { id: r.data.pending.id });
 });
 
-test('a vote and a decline racing: the decline wins, the vote gets a 409', async () => {
-  const r = await sam('POST', '/api/target', { metric: 'distance', value: 60 * KM });
+test('progress: you hit it by doing both parts; an older combined target counts runs and walks together', async () => {
+  const week = currentWeek('UTC');
+  let n = 9_000_000_000;
+  const add = (athleteId, sportType, km) => insertActivity(ctx.db, {
+    id: ++n, athleteId, name: '', sportType, startDate: week.start + 3_600_000, distance: km * KM, movingTime: 1800, fetchedAt: Date.now(),
+  });
+  add(1, 'Run', 26); add(1, 'Walk', 3);   // Sam: run done, walk not
+  add(2, 'TrailRun', 25); add(2, 'Hike', 6); // Alex: both
+  ctx.db.prepare("UPDATE targets SET run_value = 25000, walk_value = 5000, total_value = 0 WHERE status = 'active'").run();
+  const b = (await sam('GET', '/api/leaderboard')).data;
+  assert.deepEqual(b.target.active.you, { run: 26 * KM, walk: 3 * KM });
+  const names = (keys) => b.entries.filter((e) => keys.includes(e.key)).map((e) => e.nickname).sort();
+  assert.deepEqual(names(b.target.active.reachedKeys), ['Alex']);
+  assert.equal(b.target.active.reached, 1);
+
+  // A target from before the split: 28 km of runs and walks together.
+  ctx.db.prepare("UPDATE targets SET run_value = 0, walk_value = 0, total_value = 28000 WHERE status = 'active'").run();
+  const b2 = (await sam('GET', '/api/leaderboard')).data;
+  assert.deepEqual([b2.target.active.run, b2.target.active.walk, b2.target.active.total], [0, 0, 28 * KM]);
+  assert.deepEqual(names(b2.target.active.reachedKeys), ['Alex', 'Sam']);
+  ctx.db.prepare('DELETE FROM activities').run();
+});
+
+test('two people agreeing at the same moment: one active target, never two', async () => {
+  const r = await sam('POST', '/api/target', { run: 60 * KM });
   const id = r.data.pending.id;
-  const [decline, agree] = await Promise.all([
-    alex('POST', '/api/target/vote', { id, vote: 'decline' }),
-    alex('POST', '/api/target/vote', { id, vote: 'agree' }).then((x) => x),
+  const [x, y] = await Promise.all([
+    alex('POST', '/api/target/vote', { id, vote: 'agree' }),
+    jo('POST', '/api/target/vote', { id, vote: 'agree' }),
   ]);
-  assert.equal(decline.status, 200);
-  assert.ok(agree.status === 200 || agree.status === 409);
-  assert.equal((await sam('GET', '/api/target')).data.pending, null);
+  assert.ok([x.status, y.status].every((st) => st === 200 || st === 409));
+  assert.equal((await sam('GET', '/api/target')).data.active.run, 60 * KM);
   // The database never holds two pending or two active targets.
   const counts = ctx.db.prepare('SELECT status, COUNT(*) AS n FROM targets GROUP BY status').all();
   for (const { n } of counts) assert.equal(n, 1);
 });
 
 test('when the proposer disconnects, the proposal stays and anyone can withdraw it', async () => {
-  const r = await jo('POST', '/api/target', { metric: 'distance', value: 40 * KM });
+  const r = await jo('POST', '/api/target', { walk: 40 * KM });
   await jo('POST', '/api/disconnect', {});
   const seen = await sam('GET', '/api/target');
   assert.equal(seen.data.pending.proposedBy, 'Someone who left');

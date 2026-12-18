@@ -1,5 +1,6 @@
 // Weekly totals and sport filters. See docs/04-backend-api.md#get-apileaderboardsportall.
 import crypto from 'node:crypto';
+import { runWalkColumns } from './goal.js';
 
 // Only runs and walks count. Other sport types are never stored (see sync.js).
 export const SPORT_GROUPS = {
@@ -41,7 +42,8 @@ export async function buildLeaderboard(db, { week, sport, viewerId, timeZone }) 
            a.target_streak AS streak,
            COALESCE(SUM(act.distance), 0)       AS distance,
            COALESCE(SUM(act.moving_time), 0)    AS movingTime,
-           COUNT(act.id)                        AS activities
+           COUNT(act.id)                        AS activities,
+           ${runWalkColumns('act')}
       FROM athletes a
       LEFT JOIN activities act
         ON act.athlete_id = a.id
@@ -61,6 +63,8 @@ export async function buildLeaderboard(db, { week, sport, viewerId, timeZone }) 
     distance: t.distance,
     movingTime: t.movingTime,
     activities: t.activities,
+    runDistance: t.runDistance,
+    walkDistance: t.walkDistance,
     streak: t.streak,
   });
 

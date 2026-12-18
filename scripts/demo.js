@@ -80,31 +80,30 @@ for (const [id, nickname, acts] of friends) {
     ++nextId, id, sportType, sportType, when((i + 1) / (acts.length + 1)), km * 1000, min * 60, now));
 }
 
-// A target everyone agreed to (20 km each), and Sam's proposal to raise it to 25 km,
-// which everyone but you has agreed to. Agree on the board to make it live.
-const addTarget = db.prepare(
-  'INSERT INTO targets (metric, value, proposed_by, status, created_at, decided_at) VALUES (?, ?, ?, ?, ?, ?)');
-addTarget.run('distance', 20_000, 3, 'active', now - 3 * 86_400_000, now - 2 * 86_400_000);
-const { lastInsertRowid: proposal } = addTarget.run('distance', 25_000, 2, 'pending', now - 3_600_000, null);
-for (const id of [2, 3, 4, 5, 6]) {
-  db.prepare("INSERT INTO target_votes (target_id, athlete_id, vote, voted_at) VALUES (?, ?, 'agree', ?)")
-    .run(proposal, id, now);
+// The group target (10 km run + 5 km walk each), and Sam's proposal to raise it to
+// 15 km run + 5 km walk: Sam and Alex agree, Ben declined, and it needs 4 of 6. Agree on the board to help it along.
+const addTarget = db.prepare(`INSERT INTO targets (metric, value, run_value, walk_value, total_value, proposed_by, status, created_at, decided_at)
+                              VALUES ('distance', ?, ?, ?, 0, ?, ?, ?, ?)`);
+addTarget.run(15_000, 10_000, 5_000, 3, 'active', now - 3 * 86_400_000, now - 2 * 86_400_000);
+const { lastInsertRowid: proposal } = addTarget.run(20_000, 15_000, 5_000, 2, 'pending', now - 3_600_000, null);
+for (const [id, vote] of [[2, 'agree'], [3, 'agree'], [6, 'decline']]) {
+  db.prepare('INSERT INTO target_votes (target_id, athlete_id, vote, voted_at) VALUES (?, ?, ?, ?)').run(proposal, id, vote, now);
 }
 
 // Last week: a recap card (Sam won) and some target streaks.
 const prevWeek = currentWeek(config.timeZone, week.start - 1);
 const addResult = db.prepare(`
-  INSERT INTO weekly_results (week_start, athlete_id, shared, distance, moving_time, activities, target_metric, target_value, hit)
-  VALUES (?, ?, 1, ?, ?, ?, 'distance', 20000, ?)`);
-for (const [id, km, min, n, streak] of [[2, 27.4, 150, 4, 3], [3, 21.0, 230, 3, 1], [4, 12.5, 90, 2, 0], [5, 22.8, 300, 2, 2], [6, 4.1, 40, 1, 0]]) {
-  addResult.run(prevWeek.start, id, km * 1000, min * 60, n, km >= 20 ? 1 : 0);
+  INSERT INTO weekly_results (week_start, athlete_id, shared, distance, moving_time, activities, target_metric, target_run, target_walk, target_total, hit)
+  VALUES (?, ?, 1, ?, ?, ?, 'distance', 10000, 5000, 0, ?)`);
+for (const [id, km, min, n, streak, hit] of [[2, 27.4, 150, 4, 3, 1], [3, 21.0, 230, 3, 1, 1], [4, 12.5, 90, 2, 0, 0], [5, 22.8, 300, 2, 2, 1], [6, 4.1, 40, 1, 0, 0]]) {
+  addResult.run(prevWeek.start, id, km * 1000, min * 60, n, hit);
   db.prepare('UPDATE athletes SET target_streak = ? WHERE id = ?').run(streak, id);
 }
 db.prepare("INSERT INTO app_state (key, value) VALUES ('recap_week', ?)").run(String(week.start));
 
-// The season so far: 8 weeks of winners and target hits, matching the streaks above.
+// Winners history: 8 weeks of winners and target hits, matching the streaks above.
 const addSeasonWeek = db.prepare('INSERT INTO season_weeks (week_start, season, athlete_id, won, hit) VALUES (?, ?, ?, ?, ?)');
-const seasonHistory = [ // [winner, people who hit 20 km], most recent week first
+const seasonHistory = [ // [winner, people who hit the target], most recent week first
   [2, [2, 3, 5]], [5, [2, 5]], [2, [2]], [3, [3, 5]], [2, [2, 3]], [4, [2, 4, 5]], [5, [2, 5]], [2, [2, 3, 4]],
 ];
 let seasonWeek = prevWeek;

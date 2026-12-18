@@ -223,14 +223,15 @@ Sport groups:
 
 ### Group target
 
-One weekly goal per person, the same for everyone ("20 km each"). It only takes effect once **everyone who shares** has agreed. People who don't share can see the active target but can't propose or vote.
+A run distance and a walk distance per person per week, the same for everyone ("10 km run + 5 km walk each"). Either part can be 0. You hit it by doing **both** (runs: Run, TrailRun, VirtualRun; walks: Walk, Hike). It takes effect once **more than half** of the people sharing agree. People who don't share can see the active target but can't propose or vote.
 
 - At most one active target and one pending proposal. Proposing again replaces the pending proposal. The active target stays until a new one is agreed. It carries over from week to week.
-- The proposer agrees automatically. One decline cancels the proposal. Only the proposer can withdraw it (anyone can, if the proposer has left).
-- Agreement is checked against whoever shares right now: someone new has to agree too, and someone who stops sharing no longer holds it up.
-- Progress counts runs and walks together, whatever sport filter is on.
+- The proposer agrees automatically. Everyone else votes agree or decline, and can change their vote while it's pending. It goes live at `floor(n / 2) + 1` agrees out of `n` people sharing, and is dropped once declines make that impossible. Only the proposer can withdraw it (anyone can, if the proposer has left).
+- Votes are counted against whoever shares right now, so the majority moves as people start or stop sharing.
+- Progress always counts the week's runs and walks, whatever sport filter is on.
+- A target agreed before targets were split (migration 0005) shows as `total`: runs and walks together. It keeps working until the group agrees a new one.
 
-`POST /api/target` body: `{ "metric": "distance", "value": 20000 }`. `metric` is `distance` (metres, 1 to 1,000 km, rounded to 100 m) or `movingTime` (seconds, 10 minutes to 100 hours, rounded to a minute).
+`POST /api/target` body: `{ "run": 10000, "walk": 5000 }` (metres; each 0, or 1 to 500 km, rounded to 100 m; at least one above 0).
 
 `POST /api/target/vote` body: `{ "id": 2, "vote": "agree" }` or `"decline"`. `POST /api/target/withdraw` body: `{ "id": 2 }`.
 
@@ -239,23 +240,24 @@ Every target route returns the state below. `GET /api/leaderboard` includes it a
 ```json
 {
   "active": {
-    "metric": "distance", "value": 20000, "agreedAt": "2026-12-14T12:19:42.541Z",
-    "you": 21300, "members": 6, "reached": 2, "reachedKeys": ["3f9a1c0b7e21", "b81d02ff4a90"]
+    "run": 10000, "walk": 5000, "total": 0, "agreedAt": "2026-12-14T12:19:42.541Z",
+    "you": { "run": 13600, "walk": 7700 }, "members": 6, "reached": 2, "reachedKeys": ["3f9a1c0b7e21", "b81d02ff4a90"]
   },
   "pending": {
-    "id": 2, "metric": "distance", "value": 25000,
+    "id": 2, "run": 15000, "walk": 5000, "total": 0,
     "proposedBy": "Sam K.", "proposedByYou": false, "canWithdraw": false,
-    "proposedAt": "2026-12-16T11:19:42.541Z", "youAgreed": false,
-    "votes": [{ "key": "b81d02ff4a90", "nickname": "Sam K.", "isYou": false, "agreed": true }]
+    "proposedAt": "2026-12-16T11:19:42.541Z", "yourVote": null,
+    "agrees": 2, "declines": 1, "needed": 4, "members": 6,
+    "votes": [{ "key": "b81d02ff4a90", "nickname": "Sam K.", "isYou": false, "vote": "agree" }]
   }
 }
 ```
 
 | Status | When |
 |--------|------|
-| 400 | Unknown metric, or value out of range |
+| 400 | No run or walk distance, or a part out of range |
 | 403 | Not sharing, or withdrawing someone else's proposal |
-| 409 | The proposal you voted on was replaced or cancelled, or you proposed the current target |
+| 409 | The proposal you voted on was replaced, withdrawn or already decided, or you proposed the current target |
 
 ### `POST /api/sync`
 
@@ -301,6 +303,7 @@ Body `{}`. Runs a full sync of this week for the caller.
 ```
 
 - Everyone who has finished onboarding, plus you. No totals.
+- `inviteCode`: the room code (the `INVITE_CODE` secret), so members can bring in a friend. Only signed-in members get it.
 - `streak` is your own, or someone else's only if you both share; otherwise `null`.
 - Sorted: you, then people sharing, then the rest, each by name.
 

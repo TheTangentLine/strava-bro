@@ -5,7 +5,7 @@ A private weekly leaderboard for a group of friends who all use Strava and iPhon
 - **Frontend:** a web app your friends add to their iPhone Home Screen. No App Store, no Mac, no fees.
 - **Backend:** a Cloudflare Worker with a D1 (SQLite) database, on the free plan. Always on, HTTPS built in, nothing to run at home.
 - **Data:** pulled from the Strava API with each friend's permission. Only this week's totals are shared, and only by people who opt in.
-- **Extras:** a group target everyone agrees to, a history of every week's winner, streaks for weeks in a row on target, a Monday recap of last week, and push notifications when someone passes you.
+- **Extras:** a weekly run + walk target the group votes on, a history of every week's winner, streaks for weeks in a row on target, a Monday recap of last week, and push notifications when someone passes you.
 
 > **About the name:** Strava's brand guidelines don't allow "Strava" in your app's name. "Weekly Leaderboard" is a placeholder, so pick your own.
 
@@ -21,7 +21,7 @@ Enter the invite code and connect with Strava. Sign in from the Home Screen app,
 
 ### Last week and the group target
 
-On Monday a card sums up last week: who won, and how many hit the target. Below it is this week's target, and a new proposal everyone has to agree to.
+On Monday a card sums up last week: who won, and how many hit the target. Below it is this week's target (a run distance and a walk distance each), and a new proposal that starts once more than half agree.
 
 <p align="center"><img src="docs/screenshots/board.jpg" width="300" alt="Board: last week recap card, weekly target and a pending proposal with votes"></p>
 
@@ -33,7 +33,7 @@ Your total and place, with a 3D podium. The lime plane marks the target.
 
 ### Standings and streaks
 
-Everyone sharing, ranked, with a marker at the target. A ✓ means they reached it, and 🔥N counts the weeks in a row on target. Only you see your own activities.
+Everyone sharing, ranked. With the Run or Walk filter, a marker shows that part of the target. A ✓ means they reached it, and 🔥N counts the weeks in a row on target. Only you see your own activities.
 
 <p align="center"><img src="docs/screenshots/standings.jpg" width="300" alt="Standings with target markers, checkmarks and streak chips, then your activities"></p>
 
@@ -57,13 +57,13 @@ The same board by moving time.
 
 ### Propose a target
 
-Pick distance or time and propose it. It starts once everyone sharing agrees.
+Set a run distance and a walk distance (or just one). It starts once more than half of the people sharing agree.
 
 <p align="center"><img src="docs/screenshots/target-editor.jpg" width="300" alt="Proposing a new weekly target"></p>
 
 ### People
 
-Everyone in the group, whether they share, and when they joined. Tap 👥 at the top of the board.
+The room code to invite a friend, then everyone in the group, whether they share, and when they joined. Tap 👥 at the top of the board.
 
 <p align="center"><img src="docs/screenshots/people.jpg" width="300" alt="People screen: everyone in the group with a Sharing badge and joined date"></p>
 

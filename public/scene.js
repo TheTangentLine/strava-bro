@@ -17,6 +17,18 @@ const LIME = 0xd4f04c;
 const BG = 0x1c1c1e;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
+// The app's "Background motion" setting: 'system' follows Reduce Motion, 'on' and 'off' override it.
+let motionPreference = 'system';
+const motionListeners = new Set();
+const reduced = () => motionPreference === 'off' || (motionPreference === 'system' && reducedMotion.matches);
+
+export function setMotionPreference(pref) {
+  const next = ['on', 'off'].includes(pref) ? pref : 'system';
+  if (next === motionPreference) return;
+  motionPreference = next;
+  motionListeners.forEach((fn) => fn());
+}
+
 function makeRenderer(canvas, { alpha = false } = {}) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha, powerPreference: 'low-power' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -56,7 +68,7 @@ function loop(frame) {
     });
   };
   const update = () => {
-    if (document.visibilityState === 'visible' && !reducedMotion.matches) start();
+    if (document.visibilityState === 'visible' && !reduced()) start();
     else {
       pause();
       redraw();
@@ -64,6 +76,7 @@ function loop(frame) {
   };
   document.addEventListener('visibilitychange', update);
   reducedMotion.addEventListener?.('change', update);
+  motionListeners.add(update);
   update();
   return {
     redraw,
@@ -72,6 +85,7 @@ function loop(frame) {
       cancelAnimationFrame(queued);
       document.removeEventListener('visibilitychange', update);
       reducedMotion.removeEventListener?.('change', update);
+      motionListeners.delete(update);
     },
   };
 }
@@ -287,13 +301,22 @@ export function startBackground(canvas) {
   let shown = 0;
   paintTrail(null);
   let redraw = () => {}; // set once the loop starts
+  let baseFov = 50;
+  let walked = 0; // eased scroll position, 0..1
+
+  /** How far down the page you are, 0..1, so the walk spans the whole page on any screen. */
+  function scrollFraction() {
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    return max > 0 ? MathUtils.clamp(window.scrollY / max, 0, 1) : 0;
+  }
 
   function resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
-    camera.fov = w / h < 0.7 ? 58 : 45;
+    baseFov = w / h < 0.7 ? 58 : 45;
+    camera.fov = baseFov;
     camera.updateProjectionMatrix();
     redraw();
   }
@@ -304,7 +327,7 @@ export function startBackground(canvas) {
   const { stop, redraw: redrawFrame } = loop((t) => {
     // The runner eases toward your progress; with no target it jogs the trail on a loop.
     const goal = progress === null ? (t * 0.012) % 1 : Math.max(0.01, progress);
-    shown = reducedMotion.matches || progress === null ? goal : MathUtils.lerp(shown, goal, 0.03);
+    shown = reduced() || progress === null ? goal : MathUtils.lerp(shown, goal, 0.03);
     curve.getPointAt(MathUtils.clamp(shown, 0, 1), p);
     runner.position.set(p.x, p.y + 0.25 + Math.abs(Math.sin(t * 6)) * 0.08, p.z);
     glow.position.set(p.x, p.y + 0.8, p.z);
@@ -324,9 +347,18 @@ export function startBackground(canvas) {
     }
     fp.needsUpdate = true;
 
-    // Scrolling the page walks the camera a little way down the trail.
-    const walk = Math.min(window.scrollY * 0.006, 6);
-    camera.position.set(Math.sin(t * 0.08) * 0.6, 9.5 - walk * 0.3, 17 - walk);
+    // Scrolling the page walks the camera down the trail and zooms in, gliding after your finger.
+    // Phones (tall and narrow) walk further and zoom more, so it reads as clearly as on an iPad.
+    const goalWalk = reduced() ? 0 : scrollFraction();
+    walked = reduced() ? goalWalk : MathUtils.lerp(walked, goalWalk, 0.08);
+    const portrait = camera.aspect < 0.7;
+    const walk = walked * (portrait ? 11 : 7);
+    camera.position.set(Math.sin(t * 0.08) * 0.6, 9.5 - walk * 0.35, 17 - walk);
+    const fov = baseFov - walked * (portrait ? 14 : 8);
+    if (Math.abs(camera.fov - fov) > 0.01) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
     camera.lookAt(look);
     renderer.render(scene, camera);
   });
@@ -463,7 +495,7 @@ export function createPodium(host) {
   }
 
   const { stop, redraw: redrawFrame } = loop((t) => {
-    const ease = (from, to) => (reducedMotion.matches ? to : MathUtils.lerp(from, to, 0.08));
+    const ease = (from, to) => (reduced() ? to : MathUtils.lerp(from, to, 0.08));
     for (const col of columns) {
       col.height = ease(col.height, col.target);
       place(col);

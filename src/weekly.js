@@ -3,21 +3,19 @@
 // send the recap notification. See docs/11-cloudflare-workers.md.
 import { currentWeek, localParts } from './time.js';
 import { athleteKey, sportFilter } from './leaderboard.js';
+import { goalFromRow, goalHit, describeGoal, runWalkColumns } from './goal.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Last week's results stay this long after the week ends (Strava's data rules: keep it short). */
 export const RECAP_KEEP_MS = 2 * DAY_MS;
 const RECAP_WEEK_KEY = 'recap_week';
-const ROWS_PER_INSERT = 10; // 9 columns × 10 = 90 bound parameters, under D1's 100
+const ROWS_PER_INSERT = 9; // 11 columns × 9 = 99 bound parameters, under D1's 100
 const SEASON_ROWS_PER_INSERT = 20; // 5 columns × 20 = 100
 
 /** The calendar year (in the leaderboard's time zone) a week starts in, stored for grouping. */
 export const seasonOf = (timeZone, weekStart) => localParts(timeZone, weekStart).year;
 
 export const formatKm = (m) => `${(m / 1000).toFixed(1)} km`;
-const formatValue = (metric, v) => (metric === 'distance'
-  ? (v % 1000 === 0 ? `${v / 1000} km` : formatKm(v))
-  : `${Math.round(v / 3600 * 10) / 10} h`);
 const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'}`;
 
 /** Competition ranks by distance (1, 2, 2, 4), only for people with some distance. */
@@ -53,15 +51,17 @@ export function createWeekly({ config, db, push, log = console }) {
         SELECT a.id, a.nickname, a.share_opt_in AS shared, a.target_streak AS streak,
                COALESCE(SUM(act.distance), 0)    AS distance,
                COALESCE(SUM(act.moving_time), 0) AS movingTime,
-               COUNT(act.id)                     AS activities
+               COUNT(act.id)                     AS activities,
+               ${runWalkColumns('act')}
           FROM athletes a
           LEFT JOIN activities act ON act.athlete_id = a.id
            AND act.start_date >= ? AND act.start_date < ? AND ${filter.sql}
          WHERE a.created_at < ?
          GROUP BY a.id`, prev.start, prev.end, ...filter.params, prev.end),
-      db.one("SELECT metric, value FROM targets WHERE status = 'active'"),
+      db.one("SELECT run_value, walk_value, total_value FROM targets WHERE status = 'active'"),
     ]);
-    const hit = (t) => (target ? (t[target.metric] >= target.value ? 1 : 0) : null);
+    const goal = goalFromRow(target);
+    const hit = (t) => (goal ? (goalHit(goal, t) ? 1 : 0) : null);
     const hitIds = totals.filter((t) => hit(t) === 1).map((t) => t.id);
 
     const statements = [db.stmt('DELETE FROM weekly_results WHERE week_start <= ?', prev.start)];
@@ -69,13 +69,13 @@ export function createWeekly({ config, db, push, log = console }) {
       const chunk = totals.slice(i, i + ROWS_PER_INSERT);
       statements.push(db.stmt(
         `INSERT INTO weekly_results (week_start, athlete_id, shared, distance, moving_time, activities,
-                                     target_metric, target_value, hit)
-         VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+                                     target_metric, target_run, target_walk, target_total, hit)
+         VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
         ...chunk.flatMap((t) => [prev.start, t.id, t.shared, t.distance, t.movingTime, t.activities,
-          target?.metric ?? null, target?.value ?? null, hit(t)])));
+          goal ? 'distance' : null, goal?.run ?? null, goal?.walk ?? null, goal?.total ?? null, hit(t)])));
     }
     // Streaks only move in weeks that had a target: +1 if you hit it, back to 0 if not.
-    if (target && totals.length) {
+    if (goal && totals.length) {
       statements.push(hitIds.length
         ? db.stmt(`UPDATE athletes SET target_streak = CASE WHEN id IN (${hitIds.map(() => '?').join(', ')})
                      THEN target_streak + 1 ELSE 0 END WHERE created_at < ?`, ...hitIds, prev.end)
@@ -97,11 +97,11 @@ export function createWeekly({ config, db, push, log = console }) {
     const results = totals.map((t) => ({
       ...t,
       hit: hit(t),
-      streak: target ? (hit(t) ? t.streak + 1 : 0) : t.streak,
+      streak: goal ? (hit(t) ? t.streak + 1 : 0) : t.streak,
     }));
     log.info(`Closed the week of ${new Date(prev.start).toISOString().slice(0, 10)}: ${results.length} athletes`);
-    await sendRecap(results, target).catch((err) => log.error(`Recap notifications failed: ${err.message}`));
-    return { weekStart: prev.start, results, target };
+    await sendRecap(results, goal).catch((err) => log.error(`Recap notifications failed: ${err.message}`));
+    return { weekStart: prev.start, results, target: goal };
   }
 
   /** One notification each, written for them. */
@@ -122,10 +122,10 @@ export function createWeekly({ config, db, push, log = console }) {
           parts.push(`${names[0].toUpperCase()}${names.slice(1)} won with ${formatKm(top[0].distance)}.`);
           parts.push(`You: ${ordinal(rankOf.get(id))}, ${formatKm(me.distance)}.`);
         } else parts.push('Nobody ran or walked. Fresh start today!');
-        if (target) parts.push(`${reached} of ${shared.length} hit ${formatValue(target.metric, target.value)}.`);
+        if (target) parts.push(`${reached} of ${shared.length} hit ${describeGoal(target)}.`);
       } else {
         parts.push(`You did ${formatKm(me.distance)}.`);
-        if (target) parts.push(me.hit ? 'Target hit!' : `The target was ${formatValue(target.metric, target.value)}.`);
+        if (target) parts.push(me.hit ? 'Target hit!' : `The target was ${describeGoal(target)}.`);
       }
       if (me.streak >= 2) parts.push(`${me.streak}-week streak.`);
       return { title: 'Last week', body: parts.join(' '), tag: 'recap', url: '/' };
@@ -141,7 +141,9 @@ export function createWeekly({ config, db, push, log = console }) {
     if (!rows.length) return null;
     const weekStart = rows[0].week_start;
     const week = currentWeek(config.timeZone, weekStart);
-    const target = rows[0].target_metric ? { metric: rows[0].target_metric, value: rows[0].target_value } : null;
+    const r0 = rows[0];
+    const target = r0.target_run !== null || r0.target_walk !== null || r0.target_total !== null
+      ? { run: r0.target_run || 0, walk: r0.target_walk || 0, total: r0.target_total || 0 } : null;
     // Others appear only if they shared then and still share now.
     const shared = rankByDistance(rows.filter((r) => r.shared === 1 && r.sharing_now === 1));
     const mine = rows.find((r) => r.athlete_id === viewerId);

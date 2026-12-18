@@ -47,6 +47,8 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 | Whether you won each week and hit the target | Two yes/no flags per week, no distances | Group, if you share | Until you leave |
 | Push subscription (endpoint and keys from your phone) | Only if you turn notifications on | Server only | Until you turn them off, sign out, or the push service says it's gone |
 
+The invite code is shown to signed-in members on the People screen, so anyone in the group can invite a friend. Change the `INVITE_CODE` secret if it leaks: existing members stay signed in.
+
 ## Consent design
 
 - Sharing is **off by default**. The onboarding checkbox says exactly what's shared.

@@ -104,3 +104,32 @@ export function timeAgo(iso, now = Date.now()) {
 export function weekdayLabel(iso, timeZone, locale) {
   return new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone }).format(new Date(iso));
 }
+
+/** "10 km" for round values, "12.5 km" otherwise. */
+export const formatKm = (metres) => (metres % 1000 === 0 ? `${metres / 1000} km` : `${(metres / 1000).toFixed(1)} km`);
+
+/** The group target as text: "10 km run + 5 km walk", "10 km run", or "10 km" for an older combined target. */
+export function formatGoal(goal) {
+  if (!goal) return '';
+  const parts = [];
+  if (goal.run) parts.push(`${formatKm(goal.run)} run`);
+  if (goal.walk) parts.push(`${formatKm(goal.walk)} walk`);
+  if (goal.total) parts.push(formatKm(goal.total));
+  return parts.join(' + ');
+}
+
+/** The parts of a target with your progress: [{ key, label, goal, done }]. */
+export function goalParts(goal, you = { run: 0, walk: 0 }) {
+  const out = [];
+  if (goal?.run) out.push({ key: 'run', label: 'Run', goal: goal.run, done: you.run || 0 });
+  if (goal?.walk) out.push({ key: 'walk', label: 'Walk', goal: goal.walk, done: you.walk || 0 });
+  if (goal?.total) out.push({ key: 'total', label: 'Runs and walks', goal: goal.total, done: (you.run || 0) + (you.walk || 0) });
+  return out;
+}
+
+/** 0..1 toward the whole target: each part counts up to its own goal. */
+export function goalProgress(goal, you) {
+  const parts = goalParts(goal, you);
+  const sum = parts.reduce((n, p) => n + p.goal, 0);
+  return sum ? parts.reduce((n, p) => n + Math.min(p.done, p.goal), 0) / sum : 0;
+}

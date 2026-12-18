@@ -3,6 +3,7 @@
 import {
   formatMetric, formatDistance, formatDuration, formatCount,
   rankEntries, gapLine, initials, hueFromKey, weekRangeLabel, timeAgo, weekdayLabel,
+  formatKm, formatGoal, goalParts, goalProgress,
 } from './format.js';
 
 const METRICS = [
@@ -52,13 +53,14 @@ let background = null;
 /** Moves the runner in the background to your progress toward the weekly target. */
 function setTrailProgress(board) {
   const t = board?.target?.active;
-  background?.setProgress(t ? t.you / t.value : null);
+  background?.setProgress(t ? goalProgress(t, t.you) : null);
 }
 
 scene3d.then((m) => {
   const canvas = document.getElementById('scene');
   if (!m || !canvas) return;
   try {
+    m.setMotionPreference(store.get('motion') || 'on');
     background = m.startBackground(canvas);
     setTrailProgress(state.board);
     document.documentElement.classList.add('has-3d');
@@ -429,7 +431,7 @@ function standings(b) {
       h('span', { class: 'eyebrow' }, `You \u00b7 ${ordinal(mine.rank)} of ${ranked.length}`
         + (mine.streak > 0 ? ` \u00b7 \u{1F525} ${mine.streak}-week streak` : '')),
       bigNumber(formatMetric(state.metric, mine[state.metric])),
-      goal && h('span', { class: 'big-of' }, `of ${formatTarget(state.metric, goal)} target`)),
+      goal && h('span', { class: 'big-of' }, `of ${formatTarget(state.metric, goal)}${state.sport === 'all' ? '' : ` ${state.sport}`} target`)),
     podiumHost,
     h('div', { class: 'podium-labels' }, [1, 0, 2].map((i) => {
       const e = top3[i];
@@ -496,7 +498,7 @@ function recapCard(b) {
     ? `You: ${ordinal(you.rank)} of ${r.members} \u00b7 ${formatDistance(you.distance)}`
     : `You: ${formatDistance(you.distance)} \u00b7 ${formatDuration(you.movingTime)}`);
   const targetLine = r.target && [
-    r.reached !== null ? `${r.reached} of ${r.members} hit ${formatTarget(r.target.metric, r.target.value)}.` : '',
+    r.reached !== null ? `${r.reached} of ${r.members} hit ${formatGoal(r.target)}.` : '',
     you?.hit === true ? 'You did \u2713' : you?.hit === false ? "You didn't this time." : '',
   ].filter(Boolean).join(' ');
 
@@ -532,6 +534,41 @@ async function forgetThisDevice({ server = true } = {}) {
     if (server) await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
     await sub.unsubscribe();
   } catch { /* not fatal */ }
+}
+
+const MOTION_CHOICES = [['system', 'Auto'], ['on', 'On'], ['off', 'Off']];
+
+/** Background motion: follow the iPhone's Reduce Motion setting, or override it for this app. */
+function motionCard() {
+  const current = () => store.get('motion') || 'on';
+  const note = h('p', { class: 'muted small' });
+  const paintNote = () => {
+    const sys = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    note.textContent = current() === 'system'
+      ? (sys ? 'Reduce Motion is on for this iPhone, so the background stays still. Choose On to have it move.'
+        : 'Auto follows Reduce Motion on this iPhone. The background moves and zooms as you scroll.')
+      : current() === 'on' ? 'The background moves and zooms as you scroll, even with Reduce Motion on.'
+        : 'The background stays still.';
+  };
+  const seg = h('div', { class: 'tabs three', role: 'group', 'aria-label': 'Background motion' });
+  const paint = () => {
+    seg.replaceChildren(...MOTION_CHOICES.map(([value, label]) => h('button', {
+      type: 'button',
+      class: 'tab',
+      'aria-pressed': String(current() === value),
+      onclick: async () => {
+        store.set('motion', value);
+        (await scene3d)?.setMotionPreference(value);
+        paint();
+      },
+    }, label)));
+    paintNote();
+  };
+  paint();
+  return h('section', { class: 'card stack' },
+    h('h2', { class: 'card-title' }, 'Background motion'),
+    seg,
+    note);
 }
 
 function notificationsCard() {
@@ -607,14 +644,18 @@ async function setupNotifications(toggle, note) {
 
 /** The target value to draw on the board, or null if it's for another tab or a sport filter is on. */
 function shownTarget(b) {
-  const t = b.target?.active;
-  return t && t.metric === state.metric && state.sport === 'all' ? t.value : null;
+  return state.metric === 'distance' ? distanceGoalFor(b.target?.active, state.sport) : null;
+}
+
+/** The distance a sport filter's numbers are measured against: the run part on Run, walk on Walk. */
+function distanceGoalFor(t, sport) {
+  if (!t) return null;
+  const v = sport === 'run' ? t.run : sport === 'walk' ? t.walk : t.total;
+  return v || null;
 }
 
 /** "20 km" rather than "20.0 km" for round targets. */
-const formatTarget = (metric, value) => (metric === 'distance' && value % 1000 === 0
-  ? `${value / 1000} km`
-  : formatMetric(metric, value));
+const formatTarget = (metric, value) => (metric === 'distance' ? formatKm(value) : formatMetric(metric, value));
 
 function targetCard(b) {
   const { active, pending } = b.target ?? {};
@@ -625,33 +666,42 @@ function targetCard(b) {
       h('div', { class: 'target-head' },
         h('span', { class: 'eyebrow' }, 'Weekly target'),
         b.sharing && h('span', { class: 'muted small' }, `${active.reached} of ${active.members} there`)),
-      h('p', { class: 'target-value' }, formatTarget(active.metric, active.value), h('span', { class: 'muted' }, ' each')),
-      h('div', { class: 'progress', vars: { '--p': `${Math.min(100, (active.you / active.value) * 100).toFixed(1)}%` } }),
-      h('p', { class: 'muted small' }, active.you >= active.value
-        ? `Done! ${formatMetric(active.metric, active.you)} this week.`
-        : `You: ${formatMetric(active.metric, active.you)}. ${formatMetric(active.metric, active.value - active.you)} to go.`),
+      h('p', { class: `target-value${goalParts(active).length > 1 ? ' two-part' : ''}` }, formatGoal(active), h('span', { class: 'muted' }, ' each')),
+      goalParts(active, active.you).map((p) => h('div', { class: 'goal-part' },
+        h('div', { class: 'goal-part-head' },
+          h('span', null, p.label),
+          h('span', { class: `muted small${p.done >= p.goal ? ' goal-done' : ''}` },
+            p.done >= p.goal ? `\u2713 ${formatKm(Math.round(p.done / 100) * 100)}` : `${formatKm(Math.round(p.done / 100) * 100)} of ${formatKm(p.goal)}`)),
+        h('div', { class: 'progress', vars: { '--p': `${Math.min(100, (p.done / p.goal) * 100).toFixed(1)}%` } }))),
+      h('p', { class: 'muted small' }, (() => {
+        const left = goalParts(active, active.you).filter((p) => p.done < p.goal);
+        return left.length ? `To go: ${left.map((p) => `${formatKm(Math.ceil((p.goal - p.done) / 100) * 100)} ${p.key === 'total' ? '' : p.label.toLowerCase()}`.trim()).join(' and ')}.`
+          : 'Done! Target hit this week.';
+      })()),
       b.me.streak > 0 && h('p', { class: 'streak-line' },
-        `\u{1F525} ${b.me.streak}-week streak. ${active.you >= active.value ? 'Locked in for this week.' : `Hit it again to make it ${b.me.streak + 1}.`}`))
+        `\u{1F525} ${b.me.streak}-week streak. ${goalProgress(active, active.you) >= 1 ? 'Locked in for this week.' : `Hit it again to make it ${b.me.streak + 1}.`}`))
     : h('div', { class: 'target-none' },
       h('span', { class: 'eyebrow' }, 'Weekly target'),
-      h('p', { class: 'muted' }, 'No target yet. Set one, and once everyone agrees it shows on the board.'));
+      h('p', { class: 'muted' }, 'No target yet. Set a run and walk distance, and once more than half agree it shows on the board.'));
 
   const pendingBlock = pending && h('div', { class: 'target-pending' },
     h('span', { class: 'eyebrow muted-eyebrow' },
       pending.proposedByYou ? 'You proposed' : `${pending.proposedBy} proposed`),
     h('p', { class: 'target-value small-value' },
-      formatTarget(pending.metric, pending.value), h('span', { class: 'muted' }, ' each')),
-    h('ul', { class: 'votes' }, pending.votes.map((v) => h('li', { class: `vote${v.agreed ? ' agreed' : ''}` },
+      formatGoal(pending), h('span', { class: 'muted' }, ' each')),
+    h('ul', { class: 'votes' }, pending.votes.map((v) => h('li', { class: `vote${v.vote === 'agree' ? ' agreed' : v.vote === 'decline' ? ' declined' : ''}` },
       h('span', { class: 'avatar small-avatar', vars: { '--hue': String(hueFromKey(v.key)) } }, initials(v.nickname)),
       h('span', null, v.isYou ? 'You' : v.nickname),
-      h('span', { class: 'vote-mark' }, v.agreed ? '\u2713' : '\u2026')))),
-    h('p', { class: 'muted small' }, (() => {
-      const waiting = pending.votes.filter((v) => !v.agreed).length;
-      return `Waiting for ${waiting} more. ${active ? 'The current target stays until everyone agrees.' : ''}`;
-    })()),
+      h('span', { class: 'vote-mark', 'aria-label': v.vote === 'agree' ? 'agreed' : v.vote === 'decline' ? 'declined' : 'not voted' },
+        v.vote === 'agree' ? '\u2713' : v.vote === 'decline' ? '\u2715' : '\u2026')))),
+    h('p', { class: 'muted small' },
+      `${pending.agrees} of ${pending.members} agree. It starts at ${pending.needed} (more than half).`
+      + (active ? ' The current target stays until then.' : '')),
     h('div', { class: 'row-buttons' },
-      !pending.youAgreed && h('button', { class: 'button', type: 'button', onclick: () => voteTarget(pending.id, 'agree') }, 'Agree'),
-      !pending.youAgreed && h('button', { class: 'button secondary', type: 'button', onclick: () => voteTarget(pending.id, 'decline') }, 'Decline'),
+      pending.yourVote !== 'agree' && h('button', { class: 'button', type: 'button', onclick: () => voteTarget(pending.id, 'agree') },
+        pending.yourVote === 'decline' ? 'Agree instead' : 'Agree'),
+      pending.yourVote !== 'decline' && !pending.proposedByYou && h('button', { class: 'button secondary', type: 'button', onclick: () => voteTarget(pending.id, 'decline') },
+        pending.yourVote === 'agree' ? 'Decline instead' : 'Decline'),
       pending.canWithdraw && h('button', { class: 'button secondary', type: 'button', onclick: () => withdrawTarget(pending.id) }, 'Withdraw')));
 
   return h('section', { class: 'card target stack' },
@@ -674,58 +724,51 @@ async function targetAction(path, body, done) {
 }
 
 function voteTarget(id, vote) {
-  if (vote === 'decline' && !confirm('Decline this target? That cancels the proposal for everyone.')) return;
-  targetAction('/api/target/vote', { id, vote }, vote === 'agree' ? 'You agreed.' : 'Proposal declined.');
+  targetAction('/api/target/vote', { id, vote }, vote === 'agree' ? 'You agreed.' : 'You declined.');
 }
 
 function withdrawTarget(id) {
   targetAction('/api/target/withdraw', { id }, 'Proposal withdrawn.');
 }
 
-const TARGET_PRESETS = {
-  distance: [10, 20, 30, 50],
-  movingTime: [2, 3, 5, 8],
-};
+const TARGET_PRESETS = { run: [5, 10, 20], walk: [5, 10, 15] };
 
 function renderTargetEditor() {
   const current = state.board?.target?.active;
-  let metric = current?.metric ?? 'distance';
   const error = h('p', { class: 'error', role: 'alert' });
-  const input = h('input', { id: 'target-value', type: 'text', inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'done' });
-  const unit = h('span', { class: 'input-unit' });
-  const segs = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Measure' });
-  const presets = h('div', { class: 'chips' });
   const submit = h('button', { class: 'button', type: 'submit' }, 'Propose to the group');
 
-  function paint() {
-    unit.textContent = metric === 'distance' ? 'km' : 'hours';
-    if (current?.metric === metric) {
-      input.value = String(metric === 'distance' ? current.value / 1000 : +(current.value / 3600).toFixed(2));
-    } else {
-      input.value = '';
-    }
-    input.placeholder = metric === 'distance' ? '30' : '4';
-    segs.replaceChildren(...[['distance', 'Distance'], ['movingTime', 'Time']].map(([m, label]) => h('button', {
-      type: 'button', class: 'tab', 'aria-pressed': String(metric === m), onclick: () => { metric = m; paint(); },
-    }, label)));
-    presets.replaceChildren(...TARGET_PRESETS[metric].map((n) => h('button', {
+  const field = (key, label, placeholder) => {
+    const input = h('input', { id: `target-${key}`, type: 'text', inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'done', placeholder });
+    if (current && !current.total && current[key]) input.value = String(current[key] / 1000);
+    const presets = h('div', { class: 'chips' }, TARGET_PRESETS[key].map((n) => h('button', {
       type: 'button', class: 'chip', onclick: () => { input.value = String(n); },
-    }, metric === 'distance' ? `${n} km` : `${n} h`)));
-  }
-  paint();
+    }, `${n} km`)), h('button', { type: 'button', class: 'chip', onclick: () => { input.value = ''; } }, 'None'));
+    return { input, el: [
+      h('label', { for: `target-${key}` }, label),
+      h('div', { class: 'input-with-unit' }, input, h('span', { class: 'input-unit' }, 'km')),
+      presets,
+    ] };
+  };
+  const run = field('run', 'Run, each person per week', '10');
+  const walk = field('walk', 'Walk, each person per week', '5');
 
   async function onSubmit(e) {
     e.preventDefault();
     error.textContent = '';
-    const n = Number(input.value.replace(',', '.'));
-    if (!Number.isFinite(n) || n <= 0) {
-      error.textContent = metric === 'distance' ? 'Enter a distance in km.' : 'Enter a time in hours.';
-      return;
-    }
+    const read = (input) => {
+      const raw = input.value.trim().replace(',', '.');
+      if (!raw) return 0;
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 0 ? n : NaN;
+    };
+    const r = read(run.input), w = read(walk.input);
+    if (Number.isNaN(r) || Number.isNaN(w)) { error.textContent = 'Enter distances in km.'; return; }
+    if (!r && !w) { error.textContent = 'Set a run distance, a walk distance, or both.'; return; }
     submit.disabled = true;
     try {
-      await api('/api/target', { method: 'POST', body: { metric, value: metric === 'distance' ? n * 1000 : n * 3600 } });
-      toast('Proposed. Waiting for everyone to agree.');
+      await api('/api/target', { method: 'POST', body: { run: Math.round(r * 1000), walk: Math.round(w * 1000) } });
+      toast('Proposed. It starts once more than half agree.');
       renderBoard();
       loadBoard();
     } catch (err) {
@@ -741,17 +784,15 @@ function renderTargetEditor() {
       h('h1', null, current ? 'Change target' : 'Set a target'),
       h('span', { class: 'icon-spacer' })),
     h('form', { class: 'card stack', onsubmit: onSubmit },
-      h('p', { class: 'muted' }, 'One weekly goal each, the same for everyone. Runs and walks both count.'),
-      segs,
-      h('label', { for: 'target-value' }, 'Each person, per week'),
-      h('div', { class: 'input-with-unit' }, input, unit),
-      presets,
+      h('p', { class: 'muted' }, 'A run distance and a walk distance, the same for everyone. You hit the target when you\'ve done both. Leave one empty to skip it.'),
+      run.el,
+      walk.el,
       error,
       submit,
       h('p', { class: 'muted small' }, current
-        ? `Everyone sharing has to agree before it changes. Until then the target stays at ${formatTarget(current.metric, current.value)}.`
-        : 'Everyone sharing has to agree before it starts.'))));
-  input.focus();
+        ? `It changes once more than half of the people sharing agree. Until then the target stays at ${formatGoal(current)}.`
+        : 'It starts once more than half of the people sharing agree.'))));
+  run.input.focus();
 }
 
 function notSharing(b) {
@@ -830,10 +871,11 @@ function scatterCard(b) {
   const W = 300, H = 220;
   const pad = { l: 30, r: 10, t: 14, b: 28 };
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
-  const goal = state.sport === 'all' ? b.target?.active : null;
+  const goalM = distanceGoalFor(b.target?.active, state.sport); // a distance line for Run, Walk, or an older combined target
+  const goal = goalM ? { metric: 'distance', value: goalM } : null;
 
-  const maxH = Math.max(...people.map((e) => e.movingTime / 3600), goal?.metric === 'movingTime' ? goal.value / 3600 : 0);
-  const maxKm = Math.max(...people.map((e) => e.distance / 1000), goal?.metric === 'distance' ? goal.value / 1000 : 0);
+  const maxH = Math.max(...people.map((e) => e.movingTime / 3600));
+  const maxKm = Math.max(...people.map((e) => e.distance / 1000), goal ? goal.value / 1000 : 0);
   const xStep = niceStep(maxH || 1), yStep = niceStep(maxKm || 1);
   const xMax = Math.ceil((maxH * 1.06) / xStep) * xStep || xStep;
   const yMax = Math.ceil((maxKm * 1.06) / yStep) * yStep || yStep;
@@ -1095,7 +1137,28 @@ async function renderMembers() {
 
   const sharing = data.members.filter((m) => m.sharing).length;
   const joined = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const copyCode = async (btn) => {
+    try {
+      await navigator.clipboard.writeText(data.inviteCode);
+      btn.textContent = 'Copied';
+    } catch {
+      btn.textContent = 'Select it above';
+    }
+    setTimeout(() => { btn.textContent = 'Copy'; }, 1800);
+  };
+  const shareInvite = () => navigator.share?.({
+    title: 'Weekly Leaderboard',
+    text: `Join our weekly leaderboard. Add it to your Home Screen, open it from there, and use the room code ${data.inviteCode}.`,
+    url: location.origin,
+  }).catch(() => {});
   list.replaceWith(
+    data.inviteCode && h('section', { class: 'card stack room-code' },
+      h('span', { class: 'eyebrow' }, 'Room code'),
+      h('div', { class: 'room-code-row' },
+        h('code', { class: 'room-code-value' }, data.inviteCode),
+        h('button', { class: 'button secondary small-button', type: 'button', onclick: (e) => copyCode(e.currentTarget) }, 'Copy')),
+      h('p', { class: 'muted small' }, 'Friends need this the first time they sign in. Only share it with people you want in the group.'),
+      'share' in navigator && h('button', { class: 'button', type: 'button', onclick: shareInvite }, 'Invite a friend')),
     h('section', { class: 'card' },
       h('p', { class: 'muted small members-count' },
         `${data.members.length} ${data.members.length === 1 ? 'person' : 'people'} · ${sharing} sharing`),
@@ -1187,6 +1250,7 @@ function renderSettings() {
       error,
       save),
     notificationsCard(),
+    motionCard(),
     h('section', { class: 'card stack' },
       h('button', { class: 'button secondary', type: 'button', onclick: signOut }, 'Sign out'),
       h('p', { class: 'muted small' }, 'Signs out on this device only. Your Strava connection and data stay.'),

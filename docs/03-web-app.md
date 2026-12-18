@@ -139,20 +139,17 @@ document.addEventListener('visibilitychange', () => document.visibilityState ===
 
 ### Group target
 
-A card at the top of the leaderboard.
+A card at the top of the leaderboard. A target is a run distance and a walk distance per person ("10 km run + 5 km walk each"); either can be left out. You hit it by doing both.
 
 | State | Shows |
 |-------|-------|
 | No target | "No target yet" and **Set a target** |
-| Active | "Weekly target · 20 km each", "2 of 6 there", your progress bar, and **Change the target** |
-| Pending proposal | Who proposed what, a chip for each person sharing with ✓ or …, "Waiting for 1 more", and **Agree** / **Decline** (or **Withdraw** for the proposer). Decline asks to confirm, because it cancels the proposal for everyone. |
+| Active | "Weekly target · 10 km run + 5 km walk each", "2 of 6 there", a progress bar per part ("Run ✓ 13.6 km", "Walk 3.1 km of 5 km"), what's left to do, and **Change the target** |
+| Pending proposal | Who proposed what, a chip for each person sharing with ✓ (agree), ✕ (decline) or …, "2 of 6 agree. It starts at 4 (more than half)", and **Agree** / **Decline** (or "Agree instead" / "Decline instead" to change your vote; **Withdraw** for the proposer). |
 
-**Set or change the target** opens its own screen: Distance or Time, a number (km or hours) with quick picks, and **Propose to the group**.
+**Set or change the target** opens its own screen: a Run km field and a Walk km field, each with quick picks and **None**, and **Propose to the group**.
 
-When the target matches the selected tab and the sport filter is All:
-- Each row's bar has a marker at the target, and bars are scaled so the marker fits.
-- People who have reached it get a lime ✓.
-- The podium shows a lime plane at the target's height, and the big number reads "of 20 km target".
+Target lines on the board use the part that matches the sport filter: on the Distance tab with **Run** selected, bars, the podium plane and the chart line mark the run distance; with **Walk**, the walk distance. With **All** there's no line (the ✓ next to a name still means they hit the whole target). An older combined target (before the split) shows its line on **All**.
 
 ### Streaks
 
@@ -178,7 +175,7 @@ The 📅 button in the board's header opens the week-by-week history (`GET /api/
 
 ### People
 
-The 👥 button in the board's header opens a list of everyone in the group (`GET /api/members`): avatar, nickname, the day they joined, and a **Sharing** or **Not sharing** badge. You come first, then people sharing, then the rest. Streak chips appear only if both you and they share. People who signed in but haven't picked a name yet aren't listed. A note under the list says who can see what.
+The 👥 button in the board's header opens the **room code** (the invite code, with **Copy** and, where the phone supports it, **Invite a friend** through the share sheet) and a list of everyone in the group (`GET /api/members`): avatar, nickname, the day they joined, and a **Sharing** or **Not sharing** badge. You come first, then people sharing, then the rest. Streak chips appear only if both you and they share. People who signed in but haven't picked a name yet aren't listed. A note under the list says who can see what.
 
 ### Distance vs time
 
@@ -193,6 +190,7 @@ Its own screen, opened with **Distance vs time →** at the bottom of the standi
 ### 5. Settings
 
 - Edit nickname, toggle sharing, then **Save** (`POST /api/me`)
+- **Background motion**: Auto / On / Off, kept in `localStorage` as `motion`, **On by default**. On animates the 3D background and podium even with Reduce Motion on; Auto follows the iPhone's Reduce Motion setting; Off keeps them still. Scrolling walks the background camera down the trail and narrows its field of view, spread over the whole page (taller, narrower screens walk further and zoom more, so it's as clear on a phone as on an iPad).
 - **Notifications on this iPhone**: a switch. Turning it on asks for permission (from the tap, as iOS requires), subscribes with the server's VAPID key, saves the subscription (`POST /api/push/subscribe`) and sends a test notification. It explains what to do if the app isn't on the Home Screen, notifications aren't supported, permission was denied, or the server has no VAPID keys.
 - **Sign out** (`POST /api/logout`): this device only. It also removes this device's push subscription.
 - **Disconnect Strava and delete my data** (`POST /api/disconnect`), after a `confirm()` that explains it can't be undone

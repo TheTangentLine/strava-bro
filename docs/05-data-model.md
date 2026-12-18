@@ -178,6 +178,17 @@ CREATE TABLE season_weeks (               -- one row per person who shared, per 
 );
 ```
 
+`migrations/0005_run_walk_targets.sql` splits the target into a run part and a walk part:
+
+```sql
+ALTER TABLE targets ADD COLUMN run_value   REAL NOT NULL DEFAULT 0;  -- metres of running per person per week
+ALTER TABLE targets ADD COLUMN walk_value  REAL NOT NULL DEFAULT 0;  -- metres of walking (walks and hikes)
+ALTER TABLE targets ADD COLUMN total_value REAL NOT NULL DEFAULT 0;  -- older targets only: runs and walks together
+ALTER TABLE weekly_results ADD COLUMN target_run REAL;               -- and target_walk, target_total: the week's target
+```
+
+A distance target from before becomes `total_value`; time targets are dropped. New rows still fill `metric` ('distance') and `value` (run + walk) so the old columns' constraints hold. `target_votes.vote` now keeps 'decline' votes too: a decline no longer deletes the proposal.
+
 ## Mapping Strava fields to columns
 
 | Column | Strava field (`SummaryActivity` / `DetailedActivity`) | Notes |
