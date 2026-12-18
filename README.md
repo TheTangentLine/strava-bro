@@ -5,7 +5,8 @@ A private weekly leaderboard for a group of friends who all use Strava and iPhon
 - **Frontend:** a web app your friends add to their iPhone Home Screen. No App Store, no Mac, no fees.
 - **Backend:** a Cloudflare Worker with a D1 (SQLite) database, on the free plan. Always on, HTTPS built in, nothing to run at home.
 - **Data:** pulled from the Strava API with each friend's permission. Only this week's totals are shared, and only by people who opt in.
-- **Extras:** a weekly run + walk target the group votes on, a history of every week's winner, streaks for weeks in a row on target, a Monday recap of last week, and push notifications when someone passes you.
+- **Sweat:** one score for runs and walks together, from distance, pace and climbing ([SWEAT.md](SWEAT.md)). 1 km walked at pace 12 is 1 Sweat; 1 km run at pace 6 is 2. Hills add a little; anything over 25 km/h (a bus with the watch on) scores nothing. The board has Sweat, Distance and Time tabs, and still shows everyone's km.
+- **Extras:** a weekly Sweat target the group votes on, a history of every week's winner, streaks for weeks in a row on target, a Monday recap of last week, and push notifications when someone passes you.
 
 > **About the name:** Strava's brand guidelines don't allow "Strava" in your app's name. "Weekly Leaderboard" is a placeholder, so pick your own.
 
@@ -21,27 +22,27 @@ Enter the invite code and connect with Strava. Sign in from the Home Screen app,
 
 ### Last week and the group target
 
-On Monday a card sums up last week: who won, and how many hit the target. Below it is this week's target (a run distance and a walk distance each), and a new proposal that starts once more than half agree.
+On Monday a card sums up last week: who won, and how many hit the target. Below it is this week's target (25 Sweat, say) with your progress and your run and walk km, and a new proposal that starts once more than half agree.
 
 <p align="center"><img src="docs/screenshots/board.jpg" width="300" alt="Board: last week recap card, weekly target and a pending proposal with votes"></p>
 
 ### Podium
 
-Your total and place, with a 3D podium. The lime plane marks the target.
+Your total and place, with a 3D podium. On the Sweat tab, the lime plane marks the target.
 
 <p align="center"><img src="docs/screenshots/podium.jpg" width="300" alt="Podium: your distance, place and a 3D podium with the target plane"></p>
 
 ### Standings and streaks
 
-Everyone sharing, ranked. With the Run or Walk filter, a marker shows that part of the target. A ✓ means they reached it, and 🔥N counts the weeks in a row on target. Only you see your own activities.
+Everyone sharing, ranked by Sweat, distance or time. On the Sweat tab a marker shows the target. A ✓ means they reached it, and 🔥N counts the weeks in a row on target. Your activities list each run and walk with its elevation gain and Sweat.
 
 <p align="center"><img src="docs/screenshots/standings.jpg" width="300" alt="Standings with target markers, checkmarks and streak chips, then your activities"></p>
 
-### Distance vs time
+### Sweat vs time
 
-Tap **Distance vs time →** under the standings. One dot per person: moving time across, distance up, so pace shows at a glance. Your dot is lime, with the target as a dashed line. Tap a dot for distance, time and pace.
+Tap **Sweat vs time →** under the standings. One dot per person: moving time across, Sweat up, with the target as a dashed line. Higher and further left means more Sweat an hour. Your dot is lime. Tap a dot for Sweat, distance, time and pace. From the Distance or Time tab it's **Distance vs time** instead, so pace shows at a glance.
 
-<p align="center"><img src="docs/screenshots/chart.jpg" width="300" alt="Scatter chart of distance against moving time, one labelled dot per person, with a dashed target line"></p>
+<p align="center"><img src="docs/screenshots/chart.jpg" width="300" alt="Scatter chart of Sweat against moving time, one labelled dot per person, with a dashed target line"></p>
 
 ### Winners
 
@@ -57,7 +58,7 @@ The same board by moving time.
 
 ### Propose a target
 
-Set a run distance and a walk distance (or just one). It starts once more than half of the people sharing agree.
+Pick a number of Sweat per person per week; the screen says roughly what that is in km. It starts once more than half of the people sharing agree.
 
 <p align="center"><img src="docs/screenshots/target-editor.jpg" width="300" alt="Proposing a new weekly target"></p>
 
@@ -65,7 +66,11 @@ Set a run distance and a walk distance (or just one). It starts once more than h
 
 The room code to invite a friend, then everyone in the group, whether they share, and when they joined. Tap 👥 at the top of the board.
 
-<p align="center"><img src="docs/screenshots/people.jpg" width="300" alt="People screen: everyone in the group with a Sharing badge and joined date"></p>
+<p align="center"><img src="docs/screenshots/people.jpg" width="300" alt="People screen: everyone in the group with a Sharing badge, joined date, and an arrow on people whose activities you can open"></p>
+
+Tap a name with › to see their runs and walks this week: day, sport, distance, time, climb and Sweat, never titles. It's a second opt-in in Settings (**Show my activities to the group**, off by default), and works only between two people who have both turned it on.
+
+<p align="center"><img src="docs/screenshots/person.jpg" width="300" alt="One person's week: Sweat, distance, time and activity count, then each run with its stats"></p>
 
 ### Settings and notifications
 

@@ -28,12 +28,13 @@ export function toActivityRow(a, athleteId, now = Date.now()) {
     startDate,
     distance: Number(a.distance) || 0,
     movingTime: Math.round(Number(a.moving_time) || 0),
+    elevation: Math.max(0, Number(a.total_elevation_gain) || 0),
     fetchedAt: now,
   };
 }
 
-// D1 allows 100 bound parameters per statement: 12 rows × 8 columns = 96.
-const ROWS_PER_INSERT = 12;
+// D1 allows 100 bound parameters per statement: 11 rows × 9 columns = 99.
+const ROWS_PER_INSERT = 11;
 const UPSERT_TAIL = `
   ON CONFLICT(id) DO UPDATE SET
     athlete_id  = excluded.athlete_id,
@@ -42,19 +43,20 @@ const UPSERT_TAIL = `
     start_date  = excluded.start_date,
     distance    = excluded.distance,
     moving_time = excluded.moving_time,
+    elevation   = excluded.elevation,
     fetched_at  = excluded.fetched_at`;
 
-/** Statements that insert or update activity rows, 12 rows to a statement. */
+/** Statements that insert or update activity rows, 11 rows to a statement. */
 export function upsertActivities(db, rows) {
   const out = [];
   for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
     const chunk = rows.slice(i, i + ROWS_PER_INSERT);
-    const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
     const params = chunk.flatMap((r) => [
-      r.id, r.athleteId, r.name, r.sportType, r.startDate, r.distance, r.movingTime, r.fetchedAt,
+      r.id, r.athleteId, r.name, r.sportType, r.startDate, r.distance, r.movingTime, r.elevation, r.fetchedAt,
     ]);
     out.push(db.stmt(
-      `INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, fetched_at)
+      `INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, elevation, fetched_at)
        VALUES ${values} ${UPSERT_TAIL}`,
       ...params,
     ));

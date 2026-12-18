@@ -37,7 +37,7 @@ export async function startTestApp(vars) {
 /** Inserts an activity row directly. */
 export function insertActivity(db, r) {
   db.prepare(`
-    INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, fetched_at)
-    VALUES (@id, @athleteId, @name, @sportType, @startDate, @distance, @movingTime, @fetchedAt)
-    ON CONFLICT(id) DO UPDATE SET start_date = excluded.start_date, fetched_at = excluded.fetched_at`).run(r);
+    INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, elevation, fetched_at)
+    VALUES (@id, @athleteId, @name, @sportType, @startDate, @distance, @movingTime, @elevation, @fetchedAt)
+    ON CONFLICT(id) DO UPDATE SET start_date = excluded.start_date, fetched_at = excluded.fetched_at`).run({ elevation: 0, ...r });
 }

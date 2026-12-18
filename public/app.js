@@ -3,10 +3,11 @@
 import {
   formatMetric, formatDistance, formatDuration, formatCount,
   rankEntries, gapLine, initials, hueFromKey, weekRangeLabel, timeAgo, weekdayLabel,
-  formatKm, formatGoal, goalParts, goalProgress,
+  formatGoal, goalProgress, formatSweat,
 } from './format.js';
 
 const METRICS = [
+  ['sweat', 'Sweat'],
   ['distance', 'Distance'],
   ['movingTime', 'Time'],
 ];
@@ -34,7 +35,7 @@ const state = {
   boardLoadedAt: 0,
   boardError: null,
   syncing: false,
-  metric: METRICS.some(([m]) => m === store.get('metric')) ? store.get('metric') : 'distance',
+  metric: METRICS.some(([m]) => m === store.get('board-metric')) ? store.get('board-metric') : 'sweat',
   sport: SPORTS.some(([s]) => s === store.get('sport')) ? store.get('sport') : 'all',
 };
 
@@ -312,7 +313,7 @@ function shareControl(checkbox) {
   return h('div', { class: 'share' },
     h('label', { class: 'check', for: checkbox.id }, checkbox, h('span', null, 'Show my weekly totals to the group')),
     h('p', { class: 'muted small' },
-      'Your run and walk distance, moving time and number of activities for this week. No maps, routes, heart rate or activity details. You can turn this off any time.'));
+      'Your run and walk distance, moving time, Sweat score and number of activities for this week. No maps, routes, heart rate or activity details. You can turn this off any time.'));
 }
 
 // ---------- 4. Leaderboard ----------
@@ -369,14 +370,14 @@ function renderBoard() {
       h('button', { class: 'icon-button', type: 'button', 'aria-label': 'People in the group', onclick: renderMembers }, peopleIcon()),
       h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Settings', onclick: renderSettings }, '⚙')));
 
-  const tabs = h('nav', { class: 'tabs', 'aria-label': 'Metric' },
+  const tabs = h('nav', { class: 'tabs three', 'aria-label': 'Metric' },
     METRICS.map(([value, label]) => h('button', {
       type: 'button',
       class: 'tab',
       'aria-pressed': String(state.metric === value),
       onclick: () => {
         state.metric = value;
-        store.set('metric', value);
+        store.set('board-metric', value);
         renderBoard();
       },
     }, label)));
@@ -431,7 +432,7 @@ function standings(b) {
       h('span', { class: 'eyebrow' }, `You \u00b7 ${ordinal(mine.rank)} of ${ranked.length}`
         + (mine.streak > 0 ? ` \u00b7 \u{1F525} ${mine.streak}-week streak` : '')),
       bigNumber(formatMetric(state.metric, mine[state.metric])),
-      goal && h('span', { class: 'big-of' }, `of ${formatTarget(state.metric, goal)}${state.sport === 'all' ? '' : ` ${state.sport}`} target`)),
+      goal && h('span', { class: 'big-of' }, `of ${formatTarget(state.metric, goal)} target`)),
     podiumHost,
     h('div', { class: 'podium-labels' }, [1, 0, 2].map((i) => {
       const e = top3[i];
@@ -461,7 +462,7 @@ function standings(b) {
     gap && h('p', { class: 'gap' }, gap),
     ranked.filter((e) => e.activities > 0).length >= 2 && h('button', {
       class: 'link chart-link', type: 'button', onclick: renderChart,
-    }, 'Distance vs time \u2192'))];
+    }, `${chartView().title} \u2192`))];
 }
 
 /** "38.1 km" → big "38.1" and a small lime "KM", like a poster. */
@@ -495,8 +496,8 @@ function recapCard(b) {
     : `${joinNames(names)} won`;
   const you = r.you;
   const youLine = you && (you.rank
-    ? `You: ${ordinal(you.rank)} of ${r.members} \u00b7 ${formatDistance(you.distance)}`
-    : `You: ${formatDistance(you.distance)} \u00b7 ${formatDuration(you.movingTime)}`);
+    ? `You: ${ordinal(you.rank)} of ${r.members} \u00b7 ${formatDistance(you.distance)} \u00b7 ${formatSweat(you.sweat)}`
+    : `You: ${formatDistance(you.distance)} \u00b7 ${formatDuration(you.movingTime)} \u00b7 ${formatSweat(you.sweat)}`);
   const targetLine = r.target && [
     r.reached !== null ? `${r.reached} of ${r.members} hit ${formatGoal(r.target)}.` : '',
     you?.hit === true ? 'You did \u2713' : you?.hit === false ? "You didn't this time." : '',
@@ -642,53 +643,54 @@ async function setupNotifications(toggle, note) {
 
 // ---------- Group target ----------
 
-/** The target value to draw on the board, or null if it's for another tab or a sport filter is on. */
+/** The target to draw on the board: on the Sweat tab with every sport, since runs and walks count together. */
 function shownTarget(b) {
-  return state.metric === 'distance' ? distanceGoalFor(b.target?.active, state.sport) : null;
+  return state.metric === 'sweat' && state.sport === 'all' ? b.target?.active?.sweat || null : null;
 }
 
-/** The distance a sport filter's numbers are measured against: the run part on Run, walk on Walk. */
-function distanceGoalFor(t, sport) {
-  if (!t) return null;
-  const v = sport === 'run' ? t.run : sport === 'walk' ? t.walk : t.total;
-  return v || null;
-}
+/** "30 Sweat" rather than "30.0 Sweat" for the target itself. */
+const formatTarget = (metric, value) => (metric === 'sweat' ? `${value} Sweat` : formatMetric(metric, value));
 
-/** "20 km" rather than "20.0 km" for round targets. */
-const formatTarget = (metric, value) => (metric === 'distance' ? formatKm(value) : formatMetric(metric, value));
+/** About how far, at SWEAT.md's reference paces, makes up this much Sweat: 2 per km run at pace 6, 1 per km walked at pace 12. */
+function sweatHint(sweat) {
+  const km = (n) => `${n < 10 ? (Math.ceil(n * 10) / 10).toFixed(1) : Math.ceil(n)} km`;
+  return `about ${km(sweat / 2)} of running at pace 6, or ${km(sweat)} of walking at pace 12`;
+}
 
 function targetCard(b) {
   const { active, pending } = b.target ?? {};
   if (!active && !pending && !b.sharing) return null;
 
+  const you = active?.you ?? { sweat: 0, run: 0, walk: 0 };
+  const done = !!active && you.sweat + 1e-6 >= active.sweat; // same test as the server's
+  const toGo = active ? Math.ceil((active.sweat - you.sweat) * 10 - 1e-6) / 10 : 0; // rounded up, so it's enough
   const activeBlock = active
     ? h('div', { class: 'target-active' },
       h('div', { class: 'target-head' },
         h('span', { class: 'eyebrow' }, 'Weekly target'),
         b.sharing && h('span', { class: 'muted small' }, `${active.reached} of ${active.members} there`)),
-      h('p', { class: `target-value${goalParts(active).length > 1 ? ' two-part' : ''}` }, formatGoal(active), h('span', { class: 'muted' }, ' each')),
-      goalParts(active, active.you).map((p) => h('div', { class: 'goal-part' },
+      h('p', { class: 'target-value' }, formatGoal(active)),
+      h('div', { class: 'goal-part' },
         h('div', { class: 'goal-part-head' },
-          h('span', null, p.label),
-          h('span', { class: `muted small${p.done >= p.goal ? ' goal-done' : ''}` },
-            p.done >= p.goal ? `\u2713 ${formatKm(Math.round(p.done / 100) * 100)}` : `${formatKm(Math.round(p.done / 100) * 100)} of ${formatKm(p.goal)}`)),
-        h('div', { class: 'progress', vars: { '--p': `${Math.min(100, (p.done / p.goal) * 100).toFixed(1)}%` } }))),
-      h('p', { class: 'muted small' }, (() => {
-        const left = goalParts(active, active.you).filter((p) => p.done < p.goal);
-        return left.length ? `To go: ${left.map((p) => `${formatKm(Math.ceil((p.goal - p.done) / 100) * 100)} ${p.key === 'total' ? '' : p.label.toLowerCase()}`.trim()).join(' and ')}.`
-          : 'Done! Target hit this week.';
-      })()),
+          h('span', null, 'You'),
+          h('span', { class: `muted small${done ? ' goal-done' : ''}` },
+            done ? `\u2713 ${formatSweat(you.sweat)}` : `${formatSweat(you.sweat)} of ${formatGoal(active)}`)),
+        h('div', { class: 'progress', vars: { '--p': `${(goalProgress(active, you) * 100).toFixed(1)}%` } })),
+      h('p', { class: 'muted small' }, `Run ${formatDistance(you.run)} \u00b7 Walk ${formatDistance(you.walk)} this week.`),
+      h('p', { class: 'muted small' }, done
+        ? 'Done! Target hit this week.'
+        : `To go: ${toGo.toFixed(1)} Sweat, ${sweatHint(toGo)}.`),
       b.me.streak > 0 && h('p', { class: 'streak-line' },
-        `\u{1F525} ${b.me.streak}-week streak. ${goalProgress(active, active.you) >= 1 ? 'Locked in for this week.' : `Hit it again to make it ${b.me.streak + 1}.`}`))
+        `\u{1F525} ${b.me.streak}-week streak. ${done ? 'Locked in for this week.' : `Hit it again to make it ${b.me.streak + 1}.`}`))
     : h('div', { class: 'target-none' },
       h('span', { class: 'eyebrow' }, 'Weekly target'),
-      h('p', { class: 'muted' }, 'No target yet. Set a run and walk distance, and once more than half agree it shows on the board.'));
+      h('p', { class: 'muted' }, 'No target yet. Set a weekly Sweat goal, and once more than half agree it shows on the board.'));
 
   const pendingBlock = pending && h('div', { class: 'target-pending' },
     h('span', { class: 'eyebrow muted-eyebrow' },
       pending.proposedByYou ? 'You proposed' : `${pending.proposedBy} proposed`),
     h('p', { class: 'target-value small-value' },
-      formatGoal(pending), h('span', { class: 'muted' }, ' each')),
+      formatGoal(pending)),
     h('ul', { class: 'votes' }, pending.votes.map((v) => h('li', { class: `vote${v.vote === 'agree' ? ' agreed' : v.vote === 'decline' ? ' declined' : ''}` },
       h('span', { class: 'avatar small-avatar', vars: { '--hue': String(hueFromKey(v.key)) } }, initials(v.nickname)),
       h('span', null, v.isYou ? 'You' : v.nickname),
@@ -731,43 +733,39 @@ function withdrawTarget(id) {
   targetAction('/api/target/withdraw', { id }, 'Proposal withdrawn.');
 }
 
-const TARGET_PRESETS = { run: [5, 10, 20], walk: [5, 10, 15] };
+const TARGET_PRESETS = [20, 25, 30, 40];
 
 function renderTargetEditor() {
   const current = state.board?.target?.active;
   const error = h('p', { class: 'error', role: 'alert' });
   const submit = h('button', { class: 'button', type: 'submit' }, 'Propose to the group');
-
-  const field = (key, label, placeholder) => {
-    const input = h('input', { id: `target-${key}`, type: 'text', inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'done', placeholder });
-    if (current && !current.total && current[key]) input.value = String(current[key] / 1000);
-    const presets = h('div', { class: 'chips' }, TARGET_PRESETS[key].map((n) => h('button', {
-      type: 'button', class: 'chip', onclick: () => { input.value = String(n); },
-    }, `${n} km`)), h('button', { type: 'button', class: 'chip', onclick: () => { input.value = ''; } }, 'None'));
-    return { input, el: [
-      h('label', { for: `target-${key}` }, label),
-      h('div', { class: 'input-with-unit' }, input, h('span', { class: 'input-unit' }, 'km')),
-      presets,
-    ] };
+  const hint = h('p', { class: 'muted small' });
+  const input = h('input', {
+    id: 'target-sweat', type: 'text', inputmode: 'numeric', autocomplete: 'off', enterkeyhint: 'done', placeholder: '25',
+    oninput: () => paintHint(),
+  });
+  if (current) input.value = String(current.sweat);
+  const read = () => {
+    const raw = input.value.trim().replace(',', '.');
+    const n = raw ? Number(raw) : NaN;
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : NaN;
   };
-  const run = field('run', 'Run, each person per week', '10');
-  const walk = field('walk', 'Walk, each person per week', '5');
+  function paintHint() {
+    const n = read();
+    hint.textContent = Number.isNaN(n) ? '' : `${n} Sweat is ${sweatHint(n)}.`;
+  }
+  const presets = h('div', { class: 'chips' }, TARGET_PRESETS.map((n) => h('button', {
+    type: 'button', class: 'chip', onclick: () => { input.value = String(n); paintHint(); },
+  }, `${n}`)));
 
   async function onSubmit(e) {
     e.preventDefault();
     error.textContent = '';
-    const read = (input) => {
-      const raw = input.value.trim().replace(',', '.');
-      if (!raw) return 0;
-      const n = Number(raw);
-      return Number.isFinite(n) && n >= 0 ? n : NaN;
-    };
-    const r = read(run.input), w = read(walk.input);
-    if (Number.isNaN(r) || Number.isNaN(w)) { error.textContent = 'Enter distances in km.'; return; }
-    if (!r && !w) { error.textContent = 'Set a run distance, a walk distance, or both.'; return; }
+    const sweat = read();
+    if (Number.isNaN(sweat)) { error.textContent = 'Enter a number of Sweat, like 25.'; return; }
     submit.disabled = true;
     try {
-      await api('/api/target', { method: 'POST', body: { run: Math.round(r * 1000), walk: Math.round(w * 1000) } });
+      await api('/api/target', { method: 'POST', body: { sweat } });
       toast('Proposed. It starts once more than half agree.');
       renderBoard();
       loadBoard();
@@ -784,15 +782,19 @@ function renderTargetEditor() {
       h('h1', null, current ? 'Change target' : 'Set a target'),
       h('span', { class: 'icon-spacer' })),
     h('form', { class: 'card stack', onsubmit: onSubmit },
-      h('p', { class: 'muted' }, 'A run distance and a walk distance, the same for everyone. You hit the target when you\'ve done both. Leave one empty to skip it.'),
-      run.el,
-      walk.el,
+      h('p', { class: 'muted' }, 'Sweat scores runs and walks on one scale, from distance, pace and climbing. '
+        + '1 km walked at pace 12 is 1 Sweat; 1 km run at pace 6 is 2. Faster and hillier scores more.'),
+      h('label', { for: 'target-sweat' }, 'Weekly Sweat target'),
+      h('div', { class: 'input-with-unit' }, input, h('span', { class: 'input-unit' }, 'Sweat')),
+      presets,
+      hint,
       error,
       submit,
       h('p', { class: 'muted small' }, current
         ? `It changes once more than half of the people sharing agree. Until then the target stays at ${formatGoal(current)}.`
         : 'It starts once more than half of the people sharing agree.'))));
-  run.input.focus();
+  paintHint();
+  input.focus();
 }
 
 function notSharing(b) {
@@ -804,6 +806,7 @@ function notSharing(b) {
 
 function totalsGrid(me) {
   return h('dl', { class: 'totals' },
+    h('div', null, h('dt', null, 'Sweat'), h('dd', null, formatSweat(me.sweat).replace(' Sweat', ''))),
     h('div', null, h('dt', null, 'Distance'), h('dd', null, formatDistance(me.distance))),
     h('div', null, h('dt', null, 'Time'), h('dd', null, formatDuration(me.movingTime))),
     h('div', null, h('dt', null, 'Activities'), h('dd', null, formatCount(me.activities))));
@@ -814,13 +817,21 @@ function myActivities(b) {
     h('h2', null, 'Your activities'),
     b.myActivities.length === 0
       ? h('p', { class: 'muted' }, `No ${SPORT_NOUNS[state.sport]} yet this week.`)
-      : h('ul', { class: 'activities' }, b.myActivities.map((a) => h('li', null,
-        h('span', { class: 'day' }, weekdayLabel(a.startDate, b.week.timeZone)),
-        h('span', { class: 'activity' },
-          h('span', { class: 'activity-name' }, a.name || a.sportType),
-          h('span', { class: 'muted small' },
-            [a.sportType, formatDistance(a.distance), formatDuration(a.movingTime)].join(' · '))),
-        h('a', { class: 'strava-link', href: a.url, target: '_blank', rel: 'noopener' }, 'View on Strava')))));
+      : activityList(b.myActivities, b.week.timeZone));
+}
+
+/** A list of activities: day, title (or the sport when there's none), stats, View on Strava. */
+function activityList(list, timeZone) {
+  return h('ul', { class: 'activities' }, list.map((a) => h('li', null,
+    h('span', { class: 'day' }, weekdayLabel(a.startDate, timeZone)),
+    h('span', { class: 'activity' },
+      h('span', { class: 'activity-name' }, a.name || a.sportType),
+      h('span', { class: 'muted small' },
+        // With no title (other people's), the sport is already the heading, so it's left out here.
+        [a.name && a.sportType, formatDistance(a.distance), formatDuration(a.movingTime),
+          a.elevation >= 1 && `${Math.round(a.elevation)} m up`, a.tooFast ? 'too fast for Sweat' : formatSweat(a.sweat)]
+          .filter(Boolean).map((part) => part.replace(/ /g, '\u00a0')).join(' · '))), // each stat stays on one line
+    h('a', { class: 'strava-link', href: a.url, target: '_blank', rel: 'noopener' }, 'View on Strava'))));
 }
 
 // ---------- Distance vs time (scatter) ----------
@@ -871,16 +882,17 @@ function scatterCard(b) {
   const W = 300, H = 220;
   const pad = { l: 30, r: 10, t: 14, b: 28 };
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
-  const goalM = distanceGoalFor(b.target?.active, state.sport); // a distance line for Run, Walk, or an older combined target
-  const goal = goalM ? { metric: 'distance', value: goalM } : null;
+  const view = chartView();
+  // The target is in Sweat, so its line shows on Sweat vs time, with every sport (it counts both).
+  const goal = view.metric === 'sweat' && state.sport === 'all' ? b.target?.active?.sweat || null : null;
 
   const maxH = Math.max(...people.map((e) => e.movingTime / 3600));
-  const maxKm = Math.max(...people.map((e) => e.distance / 1000), goal ? goal.value / 1000 : 0);
-  const xStep = niceStep(maxH || 1), yStep = niceStep(maxKm || 1);
+  const maxY = Math.max(...people.map(view.value), goal || 0);
+  const xStep = niceStep(maxH || 1), yStep = niceStep(maxY || 1);
   const xMax = Math.ceil((maxH * 1.06) / xStep) * xStep || xStep;
-  const yMax = Math.ceil((maxKm * 1.06) / yStep) * yStep || yStep;
+  const yMax = Math.ceil((maxY * 1.06) / yStep) * yStep || yStep;
   const x = (hours) => pad.l + (hours / xMax) * pw;
-  const y = (km) => pad.t + ph - (km / yMax) * ph;
+  const y = (v) => pad.t + ph - (v / yMax) * ph;
   const ticks = (max, step) => Array.from({ length: Math.round(max / step) + 1 }, (_, i) => +(i * step).toFixed(6));
   const hourLabel = (v) => (v === 0 ? '0' : v < 1 ? `${Math.round(v * 60)}m` : `${+v.toFixed(2)}h`);
 
@@ -891,28 +903,19 @@ function scatterCard(b) {
     ]),
     ticks(xMax, xStep).map((v) => svg('text', { x: x(v), y: H - pad.b + 16, 'text-anchor': 'middle' }, hourLabel(v))));
 
-  const target = goal && (goal.metric === 'distance'
-    ? svg('g', { class: 'sc-target' },
-      svg('line', { x1: pad.l, x2: W - pad.r, y1: y(goal.value / 1000), y2: y(goal.value / 1000) }),
-      svg('text', { x: pad.l + 4, y: y(goal.value / 1000) - 5, 'text-anchor': 'start' }, `Target ${formatTarget('distance', goal.value)}`))
-    : svg('g', { class: 'sc-target' },
-      svg('line', { x1: x(goal.value / 3600), x2: x(goal.value / 3600), y1: pad.t, y2: pad.t + ph }),
-      svg('text', { x: x(goal.value / 3600) + 5, y: pad.t + 8, 'text-anchor': 'start' }, `Target ${formatTarget('movingTime', goal.value)}`)));
+  const goalText = goal && `Target ${goal} Sweat`;
+  const target = goal && svg('g', { class: 'sc-target' },
+    svg('line', { x1: pad.l, x2: W - pad.r, y1: y(goal), y2: y(goal) }),
+    svg('text', { x: pad.l + 4, y: y(goal) - 5, 'text-anchor': 'start' }, goalText));
 
   // Others first so your dot is drawn on top.
   const dots = [...people].sort((a, b2) => a.isYou - b2.isYou).map((e) => ({
-    e, cx: x(e.movingTime / 3600), cy: y(e.distance / 1000), label: e.isYou ? 'You' : e.nickname,
+    e, cx: x(e.movingTime / 3600), cy: y(view.value(e)), label: e.isYou ? 'You' : e.nickname,
   }));
 
   // Direct labels: right of the dot, else left, above or below; skipped if every spot collides.
   const boxes = dots.map((d) => ({ x: d.cx - 6, y: d.cy - 6, w: 12, h: 12 }));
-  if (goal) {
-    const text = `Target ${formatTarget(goal.metric, goal.value)}`;
-    const tw = text.length * 6 + 2;
-    boxes.push(goal.metric === 'distance'
-      ? { x: pad.l + 4, y: y(goal.value / 1000) - 16, w: tw, h: 13 }
-      : { x: x(goal.value / 3600) + 5, y: pad.t + 1, w: tw, h: 13 });
-  }
+  if (goal) boxes.push({ x: pad.l + 4, y: y(goal) - 16, w: goalText.length * 6 + 2, h: 13 });
   const overlaps = (a) => a.x < pad.l || a.x + a.w > W || a.y < 0 || a.y + a.h > pad.t + ph
     || boxes.some((o) => a.x < o.x + o.w && o.x < a.x + a.w && a.y < o.y + o.h && o.y < a.y + a.h);
   const labels = [...dots].sort((a, b2) => b2.e.isYou - a.e.isYou).map((d) => {
@@ -940,7 +943,8 @@ function scatterCard(b) {
     g.classList.add('active');
     tip.replaceChildren(
       h('strong', null, d.label),
-      h('span', null, [formatDistance(d.e.distance), formatDuration(d.e.movingTime), formatPace(d.e.movingTime, d.e.distance)]
+      h('span', null, [view.metric === 'sweat' && formatSweat(d.e.sweat), formatDistance(d.e.distance),
+        formatDuration(d.e.movingTime), formatPace(d.e.movingTime, d.e.distance)]
         .filter(Boolean).join(' · ')));
     tip.hidden = false;
     // Place the tip over the dot, kept inside the card.
@@ -956,7 +960,7 @@ function scatterCard(b) {
       class: `sc-dot${d.e.isYou ? ' you' : ''}`,
       tabindex: '0',
       role: 'button',
-      'aria-label': `${d.label}: ${formatDistance(d.e.distance)}, ${formatDuration(d.e.movingTime)}`,
+      'aria-label': `${d.label}: ${view.metric === 'sweat' ? `${formatSweat(d.e.sweat)}, ` : ''}${formatDistance(d.e.distance)}, ${formatDuration(d.e.movingTime)}`,
     },
     svg('circle', { cx: d.cx, cy: d.cy, r: 16, class: 'sc-hit' }),
     svg('circle', { cx: d.cx, cy: d.cy, r: d.e.isYou ? 6 : 5, class: 'sc-mark' }));
@@ -968,17 +972,26 @@ function scatterCard(b) {
   });
 
   const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'scatter', role: 'group',
-    'aria-label': 'Distance against moving time, one dot per person' },
+    'aria-label': `${view.axis} against moving time, one dot per person` },
     grid, target, labels, marks);
   chart.addEventListener('click', () => select(null));
 
   return h('section', { class: 'card scatter-card' },
     h('div', { class: 'scatter-wrap' },
-      h('span', { class: 'sc-ylabel muted small' }, 'km'),
+      h('span', { class: 'sc-ylabel muted small' }, view.unit),
       chart,
       tip),
     h('div', { class: 'scatter-foot muted small' },
-      'Moving time across, distance up. Higher and further left is a faster pace. Tap a dot.'));
+      view.foot));
+}
+
+/** What the chart plots up the side: Sweat from the Sweat tab, distance from the others. */
+function chartView() {
+  return state.metric === 'sweat'
+    ? { metric: 'sweat', axis: 'Sweat', unit: 'Sweat', title: 'Sweat vs time', value: (e) => e.sweat,
+      foot: 'Moving time across, Sweat up. Higher and further left is more Sweat an hour: faster or hillier. Tap a dot.' }
+    : { metric: 'distance', axis: 'Distance', unit: 'km', title: 'Distance vs time', value: (e) => e.distance / 1000,
+      foot: 'Moving time across, distance up. Higher and further left is a faster pace. Tap a dot.' };
 }
 
 /** The chart on its own screen, with the sport filter (shared with the board). */
@@ -1003,7 +1016,7 @@ function renderChart() {
   show('chart', h('main', { class: 'screen settings chart' },
     h('header', { class: 'board-header' },
       h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Back', onclick: back }, '‹'),
-      h('h1', null, 'Distance vs time'),
+      h('h1', null, chartView().title),
       h('span', { class: 'icon-spacer' })),
     chips,
     card ?? h('section', { class: 'card empty' },
@@ -1162,16 +1175,66 @@ async function renderMembers() {
     h('section', { class: 'card' },
       h('p', { class: 'muted small members-count' },
         `${data.members.length} ${data.members.length === 1 ? 'person' : 'people'} · ${sharing} sharing`),
-      h('ul', { class: 'members-list' }, data.members.map((m) => h('li', { class: `member${m.isYou ? ' you' : ''}` },
-        h('span', { class: 'avatar', vars: { '--hue': String(hueFromKey(m.key)) }, 'aria-hidden': 'true' }, initials(m.nickname)),
-        h('span', { class: 'member-text' },
-          h('span', { class: 'member-name' }, m.isYou ? `${m.nickname} (you)` : m.nickname,
-            m.streak > 0 && h('span', { class: 'streak', title: `Hit the target ${m.streak} weeks in a row` }, `\u{1F525}${m.streak}`)),
-          h('span', { class: 'muted small' }, `Joined ${joined(m.joinedAt)}`)),
-        h('span', { class: `member-badge${m.sharing ? ' on' : ''}` }, m.sharing ? 'Sharing' : 'Not sharing'))))),
+      h('ul', { class: 'members-list' }, data.members.map((m) => {
+        const parts = [
+          h('span', { class: 'avatar', vars: { '--hue': String(hueFromKey(m.key)) }, 'aria-hidden': 'true' }, initials(m.nickname)),
+          h('span', { class: 'member-text' },
+            h('span', { class: 'member-name' }, m.isYou ? `${m.nickname} (you)` : m.nickname,
+              m.streak > 0 && h('span', { class: 'streak', title: `Hit the target ${m.streak} weeks in a row` }, `\u{1F525}${m.streak}`)),
+            h('span', { class: 'muted small' }, `Joined ${joined(m.joinedAt)}`)),
+          h('span', { class: `member-badge${m.sharing ? ' on' : ''}` }, m.sharing ? 'Sharing' : 'Not sharing'),
+        ];
+        // Open someone's activities when you both share yours. Your own row opens yours.
+        const openable = m.sharesActivities && (m.isYou || data.sharingActivities);
+        return h('li', null, openable
+          ? h('button', {
+            class: `member member-button${m.isYou ? ' you' : ''}`, type: 'button',
+            'aria-label': `${m.isYou ? 'Your' : `${m.nickname}'s`} activities this week`,
+            onclick: () => renderPerson(m),
+          }, parts, h('span', { class: 'member-chevron', 'aria-hidden': 'true' }, '\u203a'))
+          : h('div', { class: `member${m.isYou ? ' you' : ''}` }, parts));
+      }))),
+    (!data.sharingActivities && data.members.some((m) => !m.isYou && m.sharesActivities)) ? h('p', { class: 'muted small members-note' },
+      `${data.members.filter((m) => !m.isYou && m.sharesActivities).length} of them share their activities. `
+      + 'Turn on \u201cShow my activities to the group\u201d in Settings to see them.') : '', // replaceWith would print false
     h('p', { class: 'muted small members-note' },
-      "Everyone here can see this list of names. Only people who share appear on the leaderboard, and they only see each other's weekly totals."
+      "Everyone here can see this list of names. Only people who share appear on the leaderboard, and they only see each other's weekly totals. "
+      + 'Tap a name with \u203a to see their runs and walks this week. That works only between people who both turned on \u201cShow my activities\u201d.'
       + (data.sharing ? '' : " You're not sharing, so you don't see anyone's totals.")));
+}
+
+/** One person's runs and walks this week, from the People screen. Stats only, no titles. */
+async function renderPerson(m) {
+  const back = () => renderMembers();
+  const body = h('div', { class: 'card center' }, h('div', { class: 'spinner', role: 'status', 'aria-label': 'Loading' }));
+  show('person', h('main', { class: 'screen settings' },
+    h('header', { class: 'board-header' },
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Back', onclick: back }, '\u2039'),
+      h('h1', null, m.isYou ? 'You' : m.nickname),
+      h('span', { class: 'icon-spacer' })),
+    body));
+
+  let data;
+  try {
+    data = await api(`/api/members/${encodeURIComponent(m.key)}/activities`);
+  } catch (err) {
+    if (err.handled || state.screen !== 'person') return;
+    body.replaceWith(h('p', { class: 'error card' }, isNetworkError(err) ? "You're offline." : err.message));
+    return;
+  }
+  if (state.screen !== 'person') return;
+  body.replaceWith(
+    h('section', { class: 'card stack' },
+      h('span', { class: 'eyebrow' }, `This week \u00b7 ${weekRangeLabel(data.week)}`),
+      totalsGrid(data.totals)),
+    h('section', { class: 'card' },
+      h('h2', null, data.isYou ? 'Your activities' : `${data.nickname}'s activities`),
+      data.activities.length === 0
+        ? h('p', { class: 'muted' }, 'No runs or walks yet this week.')
+        : activityList(data.activities, data.week.timeZone)),
+    h('p', { class: 'muted small members-note' }, data.isYou
+      ? 'This is what people who share their activities see of yours. Titles stay private.'
+      : `${data.nickname} chose to share these. Titles stay private.`));
 }
 
 function footer(b) {
@@ -1188,6 +1251,11 @@ function renderSettings() {
     value: state.me?.nickname || '',
   });
   const share = h('input', { id: 'share', type: 'checkbox', checked: state.me?.shareOptIn === true });
+  const shareActs = h('input', { id: 'share-activities', type: 'checkbox', checked: state.me?.shareActivities === true });
+  // Activities are shared only on top of totals: the second switch needs the first.
+  const paintShareActs = () => { shareActs.disabled = !share.checked; };
+  share.addEventListener('change', paintShareActs);
+  paintShareActs();
   const error = h('p', { class: 'error', role: 'alert' });
   const save = h('button', { class: 'button', type: 'submit' }, 'Save');
 
@@ -1198,7 +1266,9 @@ function renderSettings() {
     save.disabled = true;
     error.textContent = '';
     try {
-      state.me = await api('/api/me', { method: 'POST', body: { nickname: name.value, shareOptIn: share.checked } });
+      state.me = await api('/api/me', {
+        method: 'POST', body: { nickname: name.value, shareOptIn: share.checked, shareActivities: shareActs.checked },
+      });
       state.board = null;
       renderBoard();
       loadBoard();
@@ -1247,6 +1317,11 @@ function renderSettings() {
       h('label', { for: 'nickname' }, 'Name on the leaderboard'),
       name,
       shareControl(share),
+      h('div', { class: 'share' },
+        h('label', { class: 'check', for: shareActs.id }, shareActs, h('span', null, 'Show my activities to the group')),
+        h('p', { class: 'muted small' },
+          'Each run and walk this week: day, sport, distance, time, climb and Sweat, never titles. '
+          + 'Only people who turn this on too can see them, from the People screen. Needs weekly totals on.')),
       error,
       save),
     notificationsCard(),
@@ -1258,9 +1333,9 @@ function renderSettings() {
     h('section', { class: 'card privacy' },
       h('h2', null, 'Privacy'),
       h('p', null, h('strong', null, 'What this app keeps: '),
-        "your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips “Only You” activities."),
+        "your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, elevation gain, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips “Only You” activities."),
       h('p', null, h('strong', null, 'Who sees what: '),
-        'everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals and streak. Only you see your individual activities.'),
+        'everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals and streak. Your individual activities stay private, unless you also turn on “Show my activities to the group”: then people who turned it on too can see each run and walk (day, sport, distance, time, climb and Sweat, never titles).'),
       h('p', null, h('strong', null, 'How long: '),
         "activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Disconnecting deletes everything straight away."),
       h('p', null, h('strong', null, 'Where: '),

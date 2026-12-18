@@ -30,6 +30,7 @@ erDiagram
         INTEGER start_date "epoch ms UTC"
         REAL distance "metres"
         INTEGER moving_time "seconds"
+        REAL elevation "total elevation gain, metres (0006)"
         INTEGER fetched_at "epoch ms, for the 7-day cap"
     }
 
@@ -187,7 +188,26 @@ ALTER TABLE targets ADD COLUMN total_value REAL NOT NULL DEFAULT 0;  -- older ta
 ALTER TABLE weekly_results ADD COLUMN target_run REAL;               -- and target_walk, target_total: the week's target
 ```
 
-A distance target from before becomes `total_value`; time targets are dropped. New rows still fill `metric` ('distance') and `value` (run + walk) so the old columns' constraints hold. `target_votes.vote` now keeps 'decline' votes too: a decline no longer deletes the proposal.
+A distance target from before becomes `total_value`; time targets are dropped. `target_votes.vote` now keeps 'decline' votes too: a decline no longer deletes the proposal.
+
+`migrations/0006_sweat.sql` adds Sweat scoring ([SWEAT.md](../SWEAT.md)) and makes the target a number of Sweat:
+
+```sql
+ALTER TABLE activities ADD COLUMN elevation REAL NOT NULL DEFAULT 0;   -- total elevation gain, metres
+ALTER TABLE targets ADD COLUMN sweat_value REAL NOT NULL DEFAULT 0;    -- Sweat per person per week
+ALTER TABLE weekly_results ADD COLUMN sweat REAL NOT NULL DEFAULT 0;   -- the week's Sweat
+ALTER TABLE weekly_results ADD COLUMN target_sweat REAL;               -- the week's target
+```
+
+Sweat isn't stored per activity: it's computed in SQL from distance, moving time and elevation (`sweatSql()` in `src/goal.js`, with λ = 5 and a 25 km/h cap), so a change to the formula applies at once. A pending km proposal is dropped, and an active km target becomes 30 Sweat. The run, walk and total columns are no longer read. New rows still fill `metric` ('distance') and `value` (the Sweat) so the old columns' constraints hold. Rows saved before 0006 have elevation 0 until the next sync fills it in.
+
+`migrations/0007_share_activities.sql` adds a second, separate opt-in:
+
+```sql
+ALTER TABLE athletes ADD COLUMN share_activities INTEGER NOT NULL DEFAULT 0;  -- show my activity list to the group
+```
+
+It only counts while `share_opt_in` is on too, and only between two people who both have it on. Off for everyone to start.
 
 ## Mapping Strava fields to columns
 
@@ -199,6 +219,7 @@ A distance target from before becomes `total_value`; time targets are dropped. N
 | `start_date` | `start_date` (ISO, UTC) | `Date.parse()` → ms |
 | `distance` | `distance` | metres |
 | `moving_time` | `moving_time` | seconds |
+| `elevation` | `total_elevation_gain` | metres, negative or missing counts as 0. Used for Sweat. |
 
 Skip any activity where `private === true` or `visibility === 'only_me'`, and any that isn't a run or walk (`Run`, `TrailRun`, `VirtualRun`, `Walk`, `Hike`).
 

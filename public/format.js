@@ -1,6 +1,6 @@
 // Formatting and ranking helpers. Pure functions, shared by app.js and the tests.
 
-export const METRICS = ['distance', 'movingTime'];
+export const METRICS = ['sweat', 'distance', 'movingTime'];
 
 export function formatDistance(metres, locale) {
   const km = (metres || 0) / 1000;
@@ -19,8 +19,18 @@ export function formatCount(n, locale) {
   return (n || 0).toLocaleString(locale);
 }
 
+/**
+ * Sweat (SWEAT.md) to one decimal, never rounded up: 29.96 → "29.9 Sweat", so the board never
+ * shows "30.0" for someone who hasn't quite hit a 30 Sweat target.
+ */
+export function formatSweat(value, locale) {
+  const n = Math.floor((value || 0) * 10 + 1e-6) / 10;
+  return `${n.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} Sweat`;
+}
+
 export function formatMetric(metric, value, locale) {
   switch (metric) {
+    case 'sweat': return formatSweat(value, locale);
     case 'distance': return formatDistance(value, locale);
     case 'movingTime': return formatDuration(value);
     default: return formatCount(value, locale);
@@ -108,28 +118,10 @@ export function weekdayLabel(iso, timeZone, locale) {
 /** "10 km" for round values, "12.5 km" otherwise. */
 export const formatKm = (metres) => (metres % 1000 === 0 ? `${metres / 1000} km` : `${(metres / 1000).toFixed(1)} km`);
 
-/** The group target as text: "10 km run + 5 km walk", "10 km run", or "10 km" for an older combined target. */
-export function formatGoal(goal) {
-  if (!goal) return '';
-  const parts = [];
-  if (goal.run) parts.push(`${formatKm(goal.run)} run`);
-  if (goal.walk) parts.push(`${formatKm(goal.walk)} walk`);
-  if (goal.total) parts.push(formatKm(goal.total));
-  return parts.join(' + ');
-}
+/** The group target as text: "30 Sweat". */
+export const formatGoal = (goal) => (goal ? `${goal.sweat} Sweat` : '');
 
-/** The parts of a target with your progress: [{ key, label, goal, done }]. */
-export function goalParts(goal, you = { run: 0, walk: 0 }) {
-  const out = [];
-  if (goal?.run) out.push({ key: 'run', label: 'Run', goal: goal.run, done: you.run || 0 });
-  if (goal?.walk) out.push({ key: 'walk', label: 'Walk', goal: goal.walk, done: you.walk || 0 });
-  if (goal?.total) out.push({ key: 'total', label: 'Runs and walks', goal: goal.total, done: (you.run || 0) + (you.walk || 0) });
-  return out;
-}
-
-/** 0..1 toward the whole target: each part counts up to its own goal. */
+/** 0..1 toward the target. */
 export function goalProgress(goal, you) {
-  const parts = goalParts(goal, you);
-  const sum = parts.reduce((n, p) => n + p.goal, 0);
-  return sum ? parts.reduce((n, p) => n + Math.min(p.done, p.goal), 0) / sum : 0;
+  return goal?.sweat ? Math.min(1, (you?.sweat || 0) / goal.sweat) : 0;
 }

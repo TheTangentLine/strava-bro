@@ -119,7 +119,7 @@ document.addEventListener('visibilitychange', () => document.visibilityState ===
 
 | Element | Behaviour |
 |---------|-----------|
-| Metric tabs | `distance`, `movingTime`. Sorted on the client, highest first, ties by name. Saved in `localStorage`. |
+| Metric tabs | **Sweat** (the default), **Distance**, **Time**. Sorted on the client, highest first, ties by name. Saved in `localStorage` as `board-metric`. |
 | Sport chips | `all` (runs and walks together), `run`, `walk`, sent as `?sport=`. Saved in `localStorage`. |
 | Rows | Rank, initials avatar (colour from the entry's `key`), nickname, value, and a bar at value ÷ leader's value |
 | "You" | Your row is highlighted, with the label "You" |
@@ -136,20 +136,31 @@ document.addEventListener('visibilitychange', () => document.visibilityState ===
 |--------|---------|------|
 | Distance | `42.3 km` | metres ÷ 1000, 1 decimal place |
 | Moving time | `5h 07m`, `48m` | from seconds. Round to minutes first, then split into hours. |
+| Sweat | `39.4 Sweat` | 1 decimal place, rounded **down**, so "30.0" only shows once 30 is reached |
+
+### Sweat
+
+Sweat scores runs and walks on one scale, from distance, pace and climbing ([SWEAT.md](../SWEAT.md)). Per activity, with D in km, T the moving time in minutes and H the elevation gain in metres:
+
+    Sweat = 12·D²/T · (1 + H / (200·D))
+
+The elevation weight is half of SWEAT.md v1.0's, since climbing data is noisy. An activity averaging over 25 km/h scores 0 (a car, bus or bike ride with the watch left on); it shows "too fast for Sweat" in **Your activities**, and its distance and time still count. See "In this app" in SWEAT.md.
+
+1 km walked at pace 12 is 1 Sweat; 1 km run at pace 6 is 2. A week's Sweat is the sum over its activities. Runs and walks use the same formula, so logging a walk as a run earns nothing extra. The Sweat tab follows the sport filter (Run shows Sweat from runs only); target progress always counts both. Each activity in **Your activities** shows its elevation gain and Sweat.
 
 ### Group target
 
-A card at the top of the leaderboard. A target is a run distance and a walk distance per person ("10 km run + 5 km walk each"); either can be left out. You hit it by doing both.
+A card at the top of the leaderboard. A target is a number of Sweat per person per week ("30 Sweat"): everyone aims for their own 30, from runs and walks together. SWEAT.md suggests 30; the avsq room uses 25.
 
 | State | Shows |
 |-------|-------|
 | No target | "No target yet" and **Set a target** |
-| Active | "Weekly target · 10 km run + 5 km walk each", "2 of 6 there", a progress bar per part ("Run ✓ 13.6 km", "Walk 3.1 km of 5 km"), what's left to do, and **Change the target** |
+| Active | "Weekly target · 30 Sweat", "2 of 6 there", your progress bar ("You 22.4 Sweat of 30 Sweat", or "✓ 39.4 Sweat"), your raw run and walk km ("Run 13.6 km · Walk 7.7 km this week"), what's left in Sweat and roughly what that is in km ("about 3.8 km of running at pace 6, or 7.6 km of walking at pace 12"), and **Change the target** |
 | Pending proposal | Who proposed what, a chip for each person sharing with ✓ (agree), ✕ (decline) or …, "2 of 6 agree. It starts at 4 (more than half)", and **Agree** / **Decline** (or "Agree instead" / "Decline instead" to change your vote; **Withdraw** for the proposer). |
 
-**Set or change the target** opens its own screen: a Run km field and a Walk km field, each with quick picks and **None**, and **Propose to the group**.
+**Set or change the target** opens its own screen: a short explanation of Sweat, a Sweat field (whole numbers) with quick picks 20, 25, 30 and 40, a line saying what that is in km at the reference paces, and **Propose to the group**.
 
-Target lines on the board use the part that matches the sport filter: on the Distance tab with **Run** selected, bars, the podium plane and the chart line mark the run distance; with **Walk**, the walk distance. With **All** there's no line (the ✓ next to a name still means they hit the whole target). An older combined target (before the split) shows its line on **All**.
+The target line (bar markers and the podium plane) shows on the **Sweat** tab with **All** selected, since the target counts runs and walks together. The ✓ next to a name means they hit it, on any tab.
 
 ### Streaks
 
@@ -160,7 +171,7 @@ A streak counts the weeks in a row you hit the group target. It's updated when t
 
 ### Last week (recap card)
 
-On Monday, above the target card, a card sums up the week that just ended: "Sam K. won with 27.4 km", your place ("You: 2nd of 5 · 21.3 km"), "3 of 5 hit 20 km. You did ✓" and your streak. **Hide** dismisses it until next Monday (stored in `localStorage` as `recap-hidden`). The server keeps those results for 2 days after the week ends, so the card is gone by Wednesday anyway.
+On Monday, above the target card, a card sums up the week that just ended: "Sam K. won with 27.4 km", your place ("You: 2nd of 5 · 21.3 km · 33.1 Sweat"), "3 of 5 hit 30 Sweat. You did ✓" and your streak. **Hide** dismisses it until next Monday (stored in `localStorage` as `recap-hidden`). The server keeps those results for 2 days after the week ends, so the card is gone by Wednesday anyway.
 
 Rules for who appears: winners are only people who shared that week **and** still share now. Someone who doesn't share sees only their own line.
 
@@ -177,13 +188,14 @@ The 📅 button in the board's header opens the week-by-week history (`GET /api/
 
 The 👥 button in the board's header opens the **room code** (the invite code, with **Copy** and, where the phone supports it, **Invite a friend** through the share sheet) and a list of everyone in the group (`GET /api/members`): avatar, nickname, the day they joined, and a **Sharing** or **Not sharing** badge. You come first, then people sharing, then the rest. Streak chips appear only if both you and they share. People who signed in but haven't picked a name yet aren't listed. A note under the list says who can see what.
 
-### Distance vs time
+**Someone's activities.** Settings has a second switch under the sharing one: **Show my activities to the group** (off by default, and only available while weekly totals are shared). When you and someone else both have it on, their row gets a › and opens a screen with their week: Sweat, distance, time and activity count, then each run and walk with its day, sport, distance, time, climb and Sweat, and a **View on Strava** link. Titles are never shown to anyone but the owner. Your own row opens what others see of yours. If you haven't turned it on but others have, a note says how many share and where to turn it on. (`GET /api/members/:key/activities`.)
 
-Its own screen, opened with **Distance vs time →** at the bottom of the standings (shown when at least two people sharing are active this week). It doesn't depend on the Distance/Time tab, so it isn't on the board itself. The screen has the All/Run/Walk chips (shared with the board). It's an SVG scatter plot: moving time across, distance up, one dot per person. Your dot is lime and bigger, everyone else's grey, so identity never depends on colour alone: names sit next to the dots where they fit (right, left, above or below, otherwise left off). Higher and further left means a faster pace.
+### Sweat vs time / Distance vs time
 
-- Tap or focus a dot (each is a button with an `aria-label`) for a tooltip with distance, moving time and pace. Tap empty space to close it.
-- With an active target and the sport filter on All, a dashed lime line marks it: horizontal for a distance target, vertical for a time target.
-- It follows the sport filter, not the Distance/Time tab, because it shows both.
+Its own screen, opened from the link at the bottom of the standings (shown when at least two people sharing are active this week). What goes up the side follows the tab you came from: **Sweat vs time** from the Sweat tab, **Distance vs time** from Distance or Time. The screen has the All/Run/Walk chips (shared with the board). It's an SVG scatter plot: moving time across, Sweat or distance up, one dot per person. Your dot is lime and bigger, everyone else's grey, so identity never depends on colour alone: names sit next to the dots where they fit (right, left, above or below, otherwise left off). Higher and further left means more Sweat an hour, or a faster pace.
+
+- Tap or focus a dot (each is a button with an `aria-label`) for a tooltip with Sweat (on Sweat vs time), distance, moving time and pace. Tap empty space to close it.
+- On Sweat vs time with the sport filter on All, a dashed lime line marks the target ("Target 25 Sweat").
 - With fewer than two people active for the chosen sport, it says so instead.
 - The standings above are the table view of the same numbers.
 

@@ -72,20 +72,23 @@ const addAthlete = db.prepare(`
   INSERT INTO athletes (id, nickname, share_opt_in, onboarded, access_token, refresh_token, expires_at, last_sync_at, created_at)
   VALUES (?, ?, 1, 1, ?, ?, 4000000000, ?, ?)`);
 const addActivity = db.prepare(`
-  INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, fetched_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, elevation, fetched_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 for (const [id, nickname, acts] of friends) {
   addAthlete.run(id, nickname, `demo-${id}`, `demo-${id}`, now - 5 * 60_000, now);
-  acts.forEach(([sportType, km, min], i) => addActivity.run(
-    ++nextId, id, sportType, sportType, when((i + 1) / (acts.length + 1)), km * 1000, min * 60, now));
+  acts.forEach(([sportType, km, min, elev], i) => addActivity.run(
+    ++nextId, id, sportType, sportType, when((i + 1) / (acts.length + 1)), km * 1000, min * 60, elev, now));
 }
 
-// The group target (10 km run + 5 km walk each), and Sam's proposal to raise it to
-// 15 km run + 5 km walk: Sam and Alex agree, Ben declined, and it needs 4 of 6. Agree on the board to help it along.
-const addTarget = db.prepare(`INSERT INTO targets (metric, value, run_value, walk_value, total_value, proposed_by, status, created_at, decided_at)
-                              VALUES ('distance', ?, ?, ?, 0, ?, ?, ?, ?)`);
-addTarget.run(15_000, 10_000, 5_000, 3, 'active', now - 3 * 86_400_000, now - 2 * 86_400_000);
-const { lastInsertRowid: proposal } = addTarget.run(20_000, 15_000, 5_000, 2, 'pending', now - 3_600_000, null);
+// Sam, Alex and Mia also share their activity lists (turn it on in Settings to see them from People).
+db.prepare('UPDATE athletes SET share_activities = 1 WHERE id IN (2, 3, 5)').run();
+
+// The group target (25 Sweat), and Sam's proposal to raise it to 30 Sweat: Sam and Alex
+// agree, Ben declined, and it needs 4 of 6. Agree on the board to help it along.
+const addTarget = db.prepare(`INSERT INTO targets (metric, value, sweat_value, proposed_by, status, created_at, decided_at)
+                              VALUES ('distance', ?, ?, ?, ?, ?, ?)`);
+addTarget.run(25, 25, 3, 'active', now - 3 * 86_400_000, now - 2 * 86_400_000);
+const { lastInsertRowid: proposal } = addTarget.run(30, 30, 2, 'pending', now - 3_600_000, null);
 for (const [id, vote] of [[2, 'agree'], [3, 'agree'], [6, 'decline']]) {
   db.prepare('INSERT INTO target_votes (target_id, athlete_id, vote, voted_at) VALUES (?, ?, ?, ?)').run(proposal, id, vote, now);
 }
@@ -93,10 +96,10 @@ for (const [id, vote] of [[2, 'agree'], [3, 'agree'], [6, 'decline']]) {
 // Last week: a recap card (Sam won) and some target streaks.
 const prevWeek = currentWeek(config.timeZone, week.start - 1);
 const addResult = db.prepare(`
-  INSERT INTO weekly_results (week_start, athlete_id, shared, distance, moving_time, activities, target_metric, target_run, target_walk, target_total, hit)
-  VALUES (?, ?, 1, ?, ?, ?, 'distance', 10000, 5000, 0, ?)`);
-for (const [id, km, min, n, streak, hit] of [[2, 27.4, 150, 4, 3, 1], [3, 21.0, 230, 3, 1, 1], [4, 12.5, 90, 2, 0, 0], [5, 22.8, 300, 2, 2, 1], [6, 4.1, 40, 1, 0, 0]]) {
-  addResult.run(prevWeek.start, id, km * 1000, min * 60, n, hit);
+  INSERT INTO weekly_results (week_start, athlete_id, shared, distance, moving_time, activities, sweat, target_metric, target_sweat, hit)
+  VALUES (?, ?, 1, ?, ?, ?, ?, 'sweat', 25, ?)`);
+for (const [id, km, min, n, sweat, streak, hit] of [[2, 27.4, 150, 4, 61.2, 3, 1], [3, 21.0, 230, 3, 31.5, 1, 1], [4, 12.5, 90, 2, 21.4, 0, 0], [5, 22.8, 300, 2, 30.6, 2, 1], [6, 4.1, 40, 1, 5.0, 0, 0]]) {
+  addResult.run(prevWeek.start, id, km * 1000, min * 60, n, sweat, hit);
   db.prepare('UPDATE athletes SET target_streak = ? WHERE id = ?').run(streak, id);
 }
 db.prepare("INSERT INTO app_state (key, value) VALUES ('recap_week', ?)").run(String(week.start));

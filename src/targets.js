@@ -1,5 +1,5 @@
-// The group's weekly target: a run distance and a walk distance per person ("10 km run + 5 km
-// walk"), which takes effect once more than half of the people sharing on the board agree.
+// The group's weekly target: a number of Sweat per person (SWEAT.md, "30 Sweat"), which takes
+// effect once more than half of the people sharing on the board agree.
 //
 // There is at most one active target and at most one pending proposal. Proposing again
 // replaces the pending proposal ("re-set"). The active target stays until a new one is
@@ -14,8 +14,8 @@
 import { athleteKey } from './leaderboard.js';
 import { goalFromRow } from './goal.js';
 
-/** Each part of a target, in metres: 0 (not part of it) or between 1 and 500 km. */
-export const PART_LIMITS = { min: 1000, max: 500_000, label: 'between 1 and 500 km' };
+/** A target in whole Sweat. 30 is SWEAT.md's suggested weekly goal. */
+export const SWEAT_LIMITS = { min: 1, max: 500, label: 'between 1 and 500' };
 
 /** More than half of `members` people. */
 export const majority = (members) => Math.floor(members / 2) + 1;
@@ -84,31 +84,21 @@ export function createTargets(db) {
     if (row?.share_opt_in !== 1) throw new TargetError(NOT_SHARING, 403);
   }
 
-  /** A part of the target in metres, rounded to 100 m: 0, or within PART_LIMITS. */
-  function part(value, name) {
-    if (value === undefined || value === null || value === 0) return 0;
-    const n = Number(value);
-    if (typeof value !== 'number' || !Number.isFinite(n) || n < PART_LIMITS.min || n > PART_LIMITS.max) {
-      throw new TargetError(`Pick a ${name} distance ${PART_LIMITS.label}, or leave it at 0.`, 400);
-    }
-    return Math.round(n / 100) * 100;
-  }
-
-  /** Proposes { run, walk } (metres), replacing any pending proposal. The proposer agrees automatically. */
+  /** Proposes { sweat }, replacing any pending proposal. The proposer agrees automatically. */
   async function propose(athleteId, body) {
     await requireSharing(athleteId);
-    const run = part(body?.run, 'run');
-    const walk = part(body?.walk, 'walk');
-    if (!run && !walk) throw new TargetError('Set a run distance, a walk distance, or both.', 400);
-    const active = goalFromRow(await db.one("SELECT run_value, walk_value, total_value FROM targets WHERE status = 'active'"));
-    if (active && active.run === run && active.walk === walk && !active.total) {
-      throw new TargetError("That's already the group's target.", 409);
+    const raw = body?.sweat;
+    const sweat = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : NaN;
+    if (!(sweat >= SWEAT_LIMITS.min && sweat <= SWEAT_LIMITS.max)) {
+      throw new TargetError(`Pick a target ${SWEAT_LIMITS.label} Sweat.`, 400);
     }
+    const active = goalFromRow(await db.one("SELECT sweat_value FROM targets WHERE status = 'active'"));
+    if (active?.sweat === sweat) throw new TargetError("That's already the group's target.", 409);
     const now = Date.now();
     await db.batch([
       db.stmt("DELETE FROM targets WHERE status = 'pending'"), // votes go with it (cascade)
-      db.stmt(`INSERT INTO targets (metric, value, run_value, walk_value, total_value, proposed_by, status, created_at)
-               VALUES ('distance', ?, ?, ?, 0, ?, 'pending', ?)`, run + walk, run, walk, athleteId, now),
+      db.stmt(`INSERT INTO targets (metric, value, sweat_value, proposed_by, status, created_at)
+               VALUES ('distance', ?, ?, ?, 'pending', ?)`, sweat, sweat, athleteId, now),
       db.stmt(`INSERT INTO target_votes (target_id, athlete_id, vote, voted_at)
                SELECT id, ?, 'agree', ? FROM targets WHERE status = 'pending'`, athleteId, now),
     ]);

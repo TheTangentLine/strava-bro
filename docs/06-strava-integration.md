@@ -189,7 +189,7 @@ Read the `X-RateLimit-Usage` and `X-ReadRateLimit-Usage` headers (format `15min,
 
 | Rule (Strava API Agreement and Policy) | How this design handles it |
 |----------------------------------------|----------------------------|
-| A user's Strava data may only be shown to that user (Policy 2.3), and not shared with other users without explicit consent | **Grey area for any leaderboard.** Sharing is opt-in, off by default and can be turned off any time. Only weekly totals are shared, within a closed, invite-only group of 6. Strava staff haven't publicly said whether that's enough. **Email developers@strava.com and get a written yes.** |
+| A user's Strava data may only be shown to that user (Policy 2.3), and not shared with other users without explicit consent | **Grey area for any leaderboard.** Sharing is opt-in, off by default and can be turned off any time. Only weekly totals are shared, within a closed, invite-only group of 6. Individual activities (stats only, no titles) are shown only between two people who have both turned on a second opt-in, also off by default. Strava staff haven't publicly said whether that's enough. **Email developers@strava.com and get a written yes.** |
 | No caching of Strava data for longer than 7 days (Policy 6.2) | Only this week is stored. A purge every 15 minutes also enforces "fetched less than 7 days ago". |
 | No processing or sharing of Strava data in aggregated, de-identified or anonymised form for analytics (Policy 5.4) | No analytics, and nothing de-identified. Totals are per named person, shown only to the group that opted in. Mention this when you email Strava too, since developers have asked how 5.4 applies to leaderboards. |
 | No use of Strava data for AI or ML models | None |

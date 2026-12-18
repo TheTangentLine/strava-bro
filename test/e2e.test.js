@@ -197,7 +197,7 @@ test('5. Sign-in with the same cookie jar', async () => {
   assert.equal(jar.has('pl'), false);
   const me = await req(jar, 'GET', '/api/me');
   assert.equal(me.status, 200);
-  assert.deepEqual(me.data, { nickname: 'Sam K.', shareOptIn: false, onboarded: false, lastSyncAt: me.data.lastSyncAt });
+  assert.deepEqual(me.data, { nickname: 'Sam K.', shareOptIn: false, shareActivities: false, onboarded: false, lastSyncAt: me.data.lastSyncAt });
   assert.ok(me.data.lastSyncAt);
 });
 

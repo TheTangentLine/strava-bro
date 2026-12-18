@@ -222,17 +222,17 @@ test('a device the push service says is gone (410) is removed', async () => {
 });
 
 test('Monday: the week closes once, with a recap, streaks and notifications', async () => {
-  // Pretend last week was the one being tracked, with a 10 km run target.
+  // Pretend last week was the one being tracked, with a 25 Sweat target.
   ctx.db.prepare("UPDATE app_state SET value = ? WHERE key = 'recap_week'").run(String(prev.start));
   ctx.db.prepare("DELETE FROM targets").run();
-  ctx.db.prepare("INSERT INTO targets (metric, value, run_value, proposed_by, status, created_at, decided_at) VALUES ('distance', 10000, 10000, 11, 'active', 0, 0)").run();
+  ctx.db.prepare("INSERT INTO targets (metric, value, sweat_value, proposed_by, status, created_at, decided_at) VALUES ('distance', 25, 25, 11, 'active', 0, 0)").run();
   ctx.db.prepare('UPDATE athletes SET created_at = ?').run(prev.start - 1000);
   ctx.db.prepare('UPDATE athletes SET target_streak = 2 WHERE id = 11').run();
   ctx.db.prepare('UPDATE athletes SET target_streak = 4 WHERE id = 12').run();
   const add = ctx.db.prepare(`INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, fetched_at)
-                              VALUES (?, ?, '', 'Run', ?, ?, 600, ?)`);
-  add.run(++nextId, 11, prev.start + 3600_000, 12 * KM, Date.now());
-  add.run(++nextId, 12, prev.start + 7200_000, 6 * KM, Date.now());
+                              VALUES (?, ?, '', 'Run', ?, ?, 3600, ?)`);
+  add.run(++nextId, 11, prev.start + 3600_000, 12 * KM, Date.now()); // 12 km in 60 min: 28.8 Sweat
+  add.run(++nextId, 12, prev.start + 7200_000, 6 * KM, Date.now());  // 6 km in 60 min: 7.2 Sweat
   const sentBefore = pushed.length;
 
   // Monday 01:00. Both crons fire at minute 0: only one may close the week.
@@ -244,15 +244,16 @@ test('Monday: the week closes once, with a recap, streaks and notifications', as
   assert.equal(streak(12), 0);
   assert.equal(streak(13), 0);
   const results = ctx.db.prepare('SELECT * FROM weekly_results ORDER BY athlete_id').all();
-  assert.deepEqual(results.map((r) => [r.athlete_id, r.distance, r.hit]), [[11, 12000, 1], [12, 6000, 0], [13, 0, 0]]);
+  assert.deepEqual(results.map((r) => [r.athlete_id, r.distance, r.sweat.toFixed(1), r.target_sweat, r.hit]),
+    [[11, 12000, '28.8', 25, 1], [12, 6000, '7.2', 25, 0], [13, 0, '0.0', 25, 0]]);
   // Last week's activities are gone (purged right after the close).
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM activities WHERE start_date < ?').get(week.start).n, 0);
 
   const annMsg = decrypt(annPhone, pushesTo(annPhone).at(-1).body);
   assert.equal(annMsg.title, 'Last week');
-  assert.match(annMsg.body, /You won with 12\.0 km! 1 of 2 hit 10 km run\. 3-week streak\./);
+  assert.match(annMsg.body, /You won with 12\.0 km! 1 of 2 hit 25 Sweat, you too\. 3-week streak\./);
   const benMsg = decrypt(benPhone, pushesTo(benPhone).at(-1).body);
-  assert.match(benMsg.body, /Ann won with 12\.0 km\. You: 2nd, 6\.0 km\. 1 of 2 hit 10 km run\./);
+  assert.match(benMsg.body, /Ann won with 12\.0 km\. You: 2nd, 6\.0 km\. 1 of 2 hit 25 Sweat\./);
   assert.equal(pushed.length - sentBefore, 2);
 
   // Running again changes nothing.
@@ -264,11 +265,12 @@ test('Monday: the week closes once, with a recap, streaks and notifications', as
 test('the "Last week" card on the board', async () => {
   const a = (await ann('GET', '/api/leaderboard')).data;
   assert.equal(a.recap.week.start, new Date(prev.start).toISOString());
-  assert.deepEqual(a.recap.target, { run: 10000, walk: 0, total: 0 });
+  assert.deepEqual(a.recap.target, { sweat: 25 });
   assert.deepEqual(a.recap.winners.map((w) => [w.nickname, w.isYou]), [['Ann', true]]);
   assert.equal(a.recap.members, 2);
   assert.equal(a.recap.reached, 1);
-  assert.deepEqual(a.recap.you, { distance: 12000, movingTime: 600, activities: 1, rank: 1, hit: true });
+  assert.deepEqual({ ...a.recap.you, sweat: a.recap.you.sweat.toFixed(1) },
+    { distance: 12000, movingTime: 3600, sweat: '28.8', activities: 1, rank: 1, hit: true });
   assert.equal(a.me.streak, 3);
   assert.equal(a.entries.find((e) => e.isYou).streak, 3);
 
@@ -356,7 +358,7 @@ test('People: everyone onboarded, names and sharing only; streaks only between p
   assert.deepEqual(a.data.members.map((m) => [m.nickname, m.isYou, m.sharing, m.streak]),
     [['Ann', true, true, 3], ['Ben', false, true, 0], ['Cy', false, false, null]]);
   for (const m of a.data.members) {
-    assert.deepEqual(Object.keys(m).sort(), ['isYou', 'joinedAt', 'key', 'nickname', 'sharing', 'streak']);
+    assert.deepEqual(Object.keys(m).sort(), ['isYou', 'joinedAt', 'key', 'nickname', 'sharesActivities', 'sharing', 'streak']);
     assert.match(m.key, /^[0-9a-f]{12}$/);
     assert.ok(!Number.isNaN(Date.parse(m.joinedAt)));
   }
@@ -368,6 +370,65 @@ test('People: everyone onboarded, names and sharing only; streaks only between p
 
   const anon = await fetch(`${ctx.base}/api/members`);
   assert.equal(anon.status, 401);
+});
+
+test('People: activities only between two people who both share them, stats only, never titles', async () => {
+  const keyOf = async (call, name) => (await call('GET', '/api/members')).data.members.find((m) => m.nickname === name).key;
+  const annKey = await keyOf(ann, 'Ann');
+  const benKey = await keyOf(ann, 'Ben');
+  const cyKey = await keyOf(ann, 'Cy');
+  const clinicId = ++nextId;
+  ctx.db.prepare(`INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, elevation, fetched_at)
+                  VALUES (?, 12, 'Run to the clinic', 'Run', ?, 5000, 1800, 40, ?)`).run(clinicId, week.start + 3600_000, Date.now());
+  const benCount = ctx.db.prepare('SELECT COUNT(*) AS n, SUM(distance) AS d FROM activities WHERE athlete_id = 12 AND start_date >= ?').get(week.start);
+  const setMe = (call, name, shareOptIn, shareActivities) =>
+    call('POST', '/api/me', { nickname: name, shareOptIn, ...(shareActivities === undefined ? {} : { shareActivities }) });
+
+  // Off for everyone to start: nobody can open anyone's list.
+  assert.equal((await ann('GET', '/api/me')).data.shareActivities, false);
+  let r = await ann('GET', `/api/members/${benKey}/activities`);
+  assert.equal(r.status, 403);
+  assert.match(r.data.error, /Show my activities/);
+  assert.equal((await ann('GET', '/api/members')).data.members.find((m) => m.nickname === 'Ben').sharesActivities, false);
+
+  // Ben turns it on; Ann hasn't, so Ann still can't look (it's both ways or not at all).
+  await setMe(ben, 'Ben', true, true);
+  assert.equal((await ann('GET', '/api/members')).data.members.find((m) => m.nickname === 'Ben').sharesActivities, true);
+  assert.equal((await ann('GET', `/api/members/${benKey}/activities`)).status, 403);
+
+  // Ann turns it on too: now she sees Ben's runs, without titles.
+  await setMe(ann, 'Ann', true, true);
+  r = await ann('GET', `/api/members/${benKey}/activities`);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.nickname, 'Ben');
+  assert.equal(r.data.activities.length, benCount.n);
+  const act = r.data.activities.find((a) => a.id === String(clinicId));
+  assert.deepEqual(Object.keys(act).sort(), ['distance', 'elevation', 'id', 'movingTime', 'sportType', 'startDate', 'sweat', 'tooFast', 'url']);
+  assert.ok(!JSON.stringify(r.data).includes('clinic'));
+  assert.equal(act.sweat.toFixed(2), '10.40'); // 5 km in 30 min, 40 m up: 10 × 1.04
+  assert.deepEqual([r.data.totals.distance, r.data.totals.activities], [benCount.d, benCount.n]);
+
+  // Onboarding (no shareActivities in the body) leaves the setting alone.
+  await setMe(ben, 'Ben', true);
+  assert.equal((await ben('GET', '/api/me')).data.shareActivities, true);
+
+  // Stopping sharing totals stops sharing activities too.
+  await setMe(ben, 'Ben', false);
+  assert.equal((await ann('GET', `/api/members/${benKey}/activities`)).status, 403);
+  await setMe(ben, 'Ben', true);
+  assert.equal((await ann('GET', `/api/members/${benKey}/activities`)).status, 200);
+
+  // Cy (not sharing) can't open anything, and doesn't learn who shares activities.
+  assert.equal((await cy('GET', `/api/members/${benKey}/activities`)).status, 403);
+  assert.ok((await cy('GET', '/api/members')).data.members.every((m) => m.sharesActivities === false));
+  // Ann can't open Cy's (Cy doesn't share); unknown keys are 404; you can always open your own.
+  assert.equal((await ann('GET', `/api/members/${cyKey}/activities`)).status, 403);
+  assert.equal((await ann('GET', '/api/members/000000000000/activities')).status, 404);
+  assert.equal((await ann('GET', `/api/members/${annKey}/activities`)).data.isYou, true);
+  assert.equal((await fetch(`${ctx.base}/api/members/${benKey}/activities`)).status, 401);
+
+  await setMe(ann, 'Ann', true, false);
+  await setMe(ben, 'Ben', true, false);
 });
 
 test('results are deleted 2 days after the week ends; disconnecting removes devices', async () => {

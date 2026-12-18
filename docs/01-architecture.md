@@ -118,7 +118,7 @@ See [Cloudflare Workers + D1, section 3](11-cloudflare-workers.md#3-repository-l
 2. **Opt-in sharing, off by default.** A friend who connects but doesn't opt in sees only their own numbers, and nobody else sees theirs.
 3. **Nicknames instead of Strava names and photos.** Each person types the name shown on the board. Strava profile photos aren't used at all.
 4. **Minimal fields.** Store only runs and walks: sport type, start time, distance, moving time and name. Rides and other sports aren't stored. Name is only shown to the activity's owner. No maps, routes, heart rate or power.
-5. **Totals only to others.** Friends see each other's weekly sums. Only the owner sees their individual activities, each with a "View on Strava" link.
+5. **Totals only to others, unless both opt in.** Friends see each other's weekly sums. Individual activities are the owner's, unless two people have both turned on "Show my activities to the group": then each can see the other's runs and walks (stats only, never titles) from the People screen.
 6. **A sign-in that survives the iPhone cookie split.** Home Screen web apps keep cookies separate from Safari, so sign-in uses a pending login that the app collects by polling. See [Flows](02-flows.md#1-a-friend-joins).
 7. **Invite code.** Only people with the code can connect for the first time. Strava's 10-athlete cap is a second limit.
 8. **A group target everyone agrees to.** One weekly goal each. Anyone sharing can propose one; it starts only when everyone sharing has agreed, and one decline cancels it.

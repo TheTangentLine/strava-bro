@@ -2,14 +2,14 @@
 // activities, save everyone's totals for the "Last week" card, update target streaks, and
 // send the recap notification. See docs/11-cloudflare-workers.md.
 import { currentWeek, localParts } from './time.js';
-import { athleteKey, sportFilter } from './leaderboard.js';
-import { goalFromRow, goalHit, describeGoal, runWalkColumns } from './goal.js';
+import { athleteKey, sportFilter, sweatColumn } from './leaderboard.js';
+import { goalFromRow, goalHit, describeGoal, formatSweat } from './goal.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Last week's results stay this long after the week ends (Strava's data rules: keep it short). */
 export const RECAP_KEEP_MS = 2 * DAY_MS;
 const RECAP_WEEK_KEY = 'recap_week';
-const ROWS_PER_INSERT = 9; // 11 columns × 9 = 99 bound parameters, under D1's 100
+const ROWS_PER_INSERT = 10; // 10 columns × 10 = 100 bound parameters, D1's limit
 const SEASON_ROWS_PER_INSERT = 20; // 5 columns × 20 = 100
 
 /** The calendar year (in the leaderboard's time zone) a week starts in, stored for grouping. */
@@ -52,13 +52,13 @@ export function createWeekly({ config, db, push, log = console }) {
                COALESCE(SUM(act.distance), 0)    AS distance,
                COALESCE(SUM(act.moving_time), 0) AS movingTime,
                COUNT(act.id)                     AS activities,
-               ${runWalkColumns('act')}
+               ${sweatColumn('act')}
           FROM athletes a
           LEFT JOIN activities act ON act.athlete_id = a.id
            AND act.start_date >= ? AND act.start_date < ? AND ${filter.sql}
          WHERE a.created_at < ?
          GROUP BY a.id`, prev.start, prev.end, ...filter.params, prev.end),
-      db.one("SELECT run_value, walk_value, total_value FROM targets WHERE status = 'active'"),
+      db.one("SELECT sweat_value FROM targets WHERE status = 'active'"),
     ]);
     const goal = goalFromRow(target);
     const hit = (t) => (goal ? (goalHit(goal, t) ? 1 : 0) : null);
@@ -68,11 +68,11 @@ export function createWeekly({ config, db, push, log = console }) {
     for (let i = 0; i < totals.length; i += ROWS_PER_INSERT) {
       const chunk = totals.slice(i, i + ROWS_PER_INSERT);
       statements.push(db.stmt(
-        `INSERT INTO weekly_results (week_start, athlete_id, shared, distance, moving_time, activities,
-                                     target_metric, target_run, target_walk, target_total, hit)
-         VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
-        ...chunk.flatMap((t) => [prev.start, t.id, t.shared, t.distance, t.movingTime, t.activities,
-          goal ? 'distance' : null, goal?.run ?? null, goal?.walk ?? null, goal?.total ?? null, hit(t)])));
+        `INSERT INTO weekly_results (week_start, athlete_id, shared, distance, moving_time, activities, sweat,
+                                     target_metric, target_sweat, hit)
+         VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+        ...chunk.flatMap((t) => [prev.start, t.id, t.shared, t.distance, t.movingTime, t.activities, t.sweat,
+          goal ? 'sweat' : null, goal?.sweat ?? null, hit(t)])));
     }
     // Streaks only move in weeks that had a target: +1 if you hit it, back to 0 if not.
     if (goal && totals.length) {
@@ -122,9 +122,9 @@ export function createWeekly({ config, db, push, log = console }) {
           parts.push(`${names[0].toUpperCase()}${names.slice(1)} won with ${formatKm(top[0].distance)}.`);
           parts.push(`You: ${ordinal(rankOf.get(id))}, ${formatKm(me.distance)}.`);
         } else parts.push('Nobody ran or walked. Fresh start today!');
-        if (target) parts.push(`${reached} of ${shared.length} hit ${describeGoal(target)}.`);
+        if (target) parts.push(`${reached} of ${shared.length} hit ${describeGoal(target)}${me.hit ? ', you too' : ''}.`);
       } else {
-        parts.push(`You did ${formatKm(me.distance)}.`);
+        parts.push(`You did ${formatKm(me.distance)}, ${formatSweat(me.sweat)}.`);
         if (target) parts.push(me.hit ? 'Target hit!' : `The target was ${describeGoal(target)}.`);
       }
       if (me.streak >= 2) parts.push(`${me.streak}-week streak.`);
@@ -142,8 +142,7 @@ export function createWeekly({ config, db, push, log = console }) {
     const weekStart = rows[0].week_start;
     const week = currentWeek(config.timeZone, weekStart);
     const r0 = rows[0];
-    const target = r0.target_run !== null || r0.target_walk !== null || r0.target_total !== null
-      ? { run: r0.target_run || 0, walk: r0.target_walk || 0, total: r0.target_total || 0 } : null;
+    const target = r0.target_sweat > 0 ? { sweat: r0.target_sweat } : null;
     // Others appear only if they shared then and still share now.
     const shared = rankByDistance(rows.filter((r) => r.shared === 1 && r.sharing_now === 1));
     const mine = rows.find((r) => r.athlete_id === viewerId);
@@ -164,6 +163,7 @@ export function createWeekly({ config, db, push, log = console }) {
       you: mine ? {
         distance: mine.distance,
         movingTime: mine.moving_time,
+        sweat: mine.sweat,
         activities: mine.activities,
         rank: viewerSharing ? myRank : null,
         hit: mine.hit === null ? null : mine.hit === 1,

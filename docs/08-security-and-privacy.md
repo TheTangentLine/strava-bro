@@ -37,9 +37,10 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 | Strava first name and last initial | Only as the default nickname, which they can change | Everyone in the group sees the nickname, whether they share and the day they joined (People screen). Totals only if they opt in. | Until they leave |
 | Profile photo, email, location | **No** | — | — |
 | Access and refresh tokens | Yes | Server only | Until they leave |
-| Run and walk sport type, start time, distance, moving time | Yes, this week only | Owner. **Weekly totals only** to the group if they opt in. | Until the week ends, 7 days at most |
+| Run and walk sport type, start time, distance, moving time, total elevation gain | Yes, this week only | Owner. **Weekly totals only** (distance, time, Sweat) to the group if they opt in. | Until the week ends, 7 days at most |
 | Activity name | Yes, this week only | **Owner only** | Same as above |
-| Rides, swims and other sports, elevation | **No** | — | — |
+| Each activity's day, sport, distance, time, climb and Sweat | Yes, this week only | Owner. Also people in the group, only if you turn on **Show my activities to the group** (a second opt-in, off by default, needs sharing totals on) **and** they've turned it on too. | Same as above |
+| Rides, swims and other sports, elevation profiles or streams | **No** | — | — |
 | Maps, routes, GPS, heart rate, power, photos | **No** | — | — |
 | "Only You" activities | **No** (not requested) | — | — |
 | Last week's totals and whether you hit the target (`weekly_results`) | Yes, for the Monday recap | Owner. Group sees them only if you shared then **and** share now. | 2 days after the week ends (9 days at most after the activity) |
@@ -60,7 +61,7 @@ The invite code is shown to signed-in members on the People screen, so anyone in
 
 > **What this app keeps:** your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips "Only You" activities.
 >
-> **Who sees what:** everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals and streak. Only you see your individual activities.
+> **Who sees what:** everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals and streak. Your individual activities stay private, unless you also turn on “Show my activities to the group”: then people who turned it on too can see each run and walk (day, sport, distance, time, climb and Sweat, never titles).
 >
 > **How long:** activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Disconnecting deletes everything straight away.
 >

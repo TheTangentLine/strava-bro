@@ -38,6 +38,7 @@ flowchart LR
 | `POST` | `/api/target/withdraw` | session | Withdraw your pending proposal |
 | `GET` | `/api/history` | session | Every closed week's winner, and the all-time tally of wins |
 | `GET` | `/api/members` | session | Everyone in the group: names, sharing, joined date |
+| `GET` | `/api/members/:key/activities` | session | One person's runs and walks this week, if you both share activities |
 | `GET` | `/api/push` | session | Whether push is set up, the VAPID public key, and your device count |
 | `POST` | `/api/push/subscribe` | session | Save this device's push subscription |
 | `POST` | `/api/push/unsubscribe` | session | Remove a push subscription |
@@ -186,22 +187,25 @@ All need a valid `sid`. Without one: `401 { "error": "Not signed in" }`.
       "startDate": "2026-12-15T20:30:00.000Z",
       "distance": 8210.0,
       "movingTime": 2640,
+      "elevation": 45,
+      "sweat": 18.84,
+      "tooFast": false,
       "url": "https://www.strava.com/activities/16290543210"
     }
   ],
   "lastSyncAt": "2026-12-16T07:12:03.000Z",
   "recap": {
     "week": { "start": "2026-12-06T14:00:00.000Z", "end": "2026-12-13T14:00:00.000Z" },
-    "target": { "metric": "distance", "value": 20000 },
+    "target": { "sweat": 30 },
     "members": 5,
     "reached": 3,
     "winners": [{ "key": "3f9a1c0b7e21", "nickname": "Sam K.", "isYou": true, "distance": 27400 }],
-    "you": { "distance": 27400, "movingTime": 9120, "activities": 3, "rank": 1, "hit": true }
+    "you": { "distance": 27400, "movingTime": 9120, "sweat": 61.2, "activities": 3, "rank": 1, "hit": true }
   }
 }
 ```
 
-Each entry also has `streak` (weeks in a row on target). `recap` is last week's result, or `null` once it's more than 2 days old. `winners` and the counts only include people who shared that week and still share; `you.rank` is `null` if you didn't share.
+Each entry (and `me`) also has `sweat`, the week's Sweat for the chosen sport ([SWEAT.md](../SWEAT.md): `12·D²/T·(1 + H/(200·D))` per activity, D km, T minutes, H metres climbed; 0 for an activity averaging over 25 km/h), `runDistance` and `walkDistance`, and `streak` (weeks in a row on target). `recap` is last week's result, or `null` once it's more than 2 days old. `winners` and the counts only include people who shared that week and still share; `you.rank` is `null` if you didn't share.
 
 Rules:
 
@@ -223,15 +227,15 @@ Sport groups:
 
 ### Group target
 
-A run distance and a walk distance per person per week, the same for everyone ("10 km run + 5 km walk each"). Either part can be 0. You hit it by doing **both** (runs: Run, TrailRun, VirtualRun; walks: Walk, Hike). It takes effect once **more than half** of the people sharing agree. People who don't share can see the active target but can't propose or vote.
+A number of Sweat per person per week, the same for everyone ("30 Sweat"), from runs and walks together. It takes effect once **more than half** of the people sharing agree. People who don't share can see the active target but can't propose or vote.
 
 - At most one active target and one pending proposal. Proposing again replaces the pending proposal. The active target stays until a new one is agreed. It carries over from week to week.
 - The proposer agrees automatically. Everyone else votes agree or decline, and can change their vote while it's pending. It goes live at `floor(n / 2) + 1` agrees out of `n` people sharing, and is dropped once declines make that impossible. Only the proposer can withdraw it (anyone can, if the proposer has left).
 - Votes are counted against whoever shares right now, so the majority moves as people start or stop sharing.
 - Progress always counts the week's runs and walks, whatever sport filter is on.
-- A target agreed before targets were split (migration 0005) shows as `total`: runs and walks together. It keeps working until the group agrees a new one.
+- Migration 0006 turned any km target into 30 Sweat (SWEAT.md's suggested goal) and dropped pending km proposals.
 
-`POST /api/target` body: `{ "run": 10000, "walk": 5000 }` (metres; each 0, or 1 to 500 km, rounded to 100 m; at least one above 0).
+`POST /api/target` body: `{ "sweat": 30 }` (a number from 1 to 500, rounded to a whole number).
 
 `POST /api/target/vote` body: `{ "id": 2, "vote": "agree" }` or `"decline"`. `POST /api/target/withdraw` body: `{ "id": 2 }`.
 
@@ -240,11 +244,11 @@ Every target route returns the state below. `GET /api/leaderboard` includes it a
 ```json
 {
   "active": {
-    "run": 10000, "walk": 5000, "total": 0, "agreedAt": "2026-12-14T12:19:42.541Z",
-    "you": { "run": 13600, "walk": 7700 }, "members": 6, "reached": 2, "reachedKeys": ["3f9a1c0b7e21", "b81d02ff4a90"]
+    "sweat": 30, "agreedAt": "2026-12-14T12:19:42.541Z",
+    "you": { "sweat": 39.4, "run": 13600, "walk": 7700 }, "members": 6, "reached": 2, "reachedKeys": ["3f9a1c0b7e21", "b81d02ff4a90"]
   },
   "pending": {
-    "id": 2, "run": 15000, "walk": 5000, "total": 0,
+    "id": 2, "sweat": 40,
     "proposedBy": "Sam K.", "proposedByYou": false, "canWithdraw": false,
     "proposedAt": "2026-12-16T11:19:42.541Z", "yourVote": null,
     "agrees": 2, "declines": 1, "needed": 4, "members": 6,
@@ -255,7 +259,7 @@ Every target route returns the state below. `GET /api/leaderboard` includes it a
 
 | Status | When |
 |--------|------|
-| 400 | No run or walk distance, or a part out of range |
+| 400 | No Sweat value, or one out of range |
 | 403 | Not sharing, or withdrawing someone else's proposal |
 | 409 | The proposal you voted on was replaced, withdrawn or already decided, or you proposed the current target |
 
@@ -306,6 +310,18 @@ Body `{}`. Runs a full sync of this week for the caller.
 - `inviteCode`: the room code (the `INVITE_CODE` secret), so members can bring in a friend. Only signed-in members get it.
 - `streak` is your own, or someone else's only if you both share; otherwise `null`.
 - Sorted: you, then people sharing, then the rest, each by name.
+- `sharingActivities` (top level): you share your activities. `sharesActivities` (each member): they share theirs. Only sent as `true` to a viewer who shares totals, so people who don't share can't see who does.
+
+### `GET /api/members/:key/activities`
+
+One person's runs and walks this week, newest first: `{ key, nickname, isYou, week, totals: { distance, movingTime, sweat, activities }, activities: [{ id, sportType, startDate, distance, movingTime, elevation, sweat, tooFast, url }] }`. Activity titles are never included.
+
+Sharing activities takes both opt-ins: `share_opt_in` (weekly totals) and `share_activities`. `POST /api/me` accepts `shareActivities` (boolean); when it's left out, the setting stays as it is.
+
+| Status | When |
+|--------|------|
+| 403 | You don't share your activities (except for your own key), or they don't share theirs |
+| 404 | No one in the group has that key |
 
 ### Push notifications
 
@@ -393,6 +409,6 @@ There's no long-running server. `src/index.js` exports `fetch` and `scheduled`, 
 1. `*/15 * * * *`: `closeWeekIfNeeded()`, then `purge()`.
 2. `0 * * * *`: `closeWeekIfNeeded()`, `purge()`, then `reconcileSome({ budget: 35 })`, which re-syncs athletes not synced for `RECONCILE_HOURS` (6), oldest first, within the subrequest budget.
 
-`closeWeekIfNeeded()` runs once per week, on the first cron after Monday 00:00 in `LEADERBOARD_TZ`. It claims the week in `app_state` (`recap_week`), so two crons that overlap can't both close it. It writes each member's totals to `weekly_results`, records who won and who hit the target in `season_weeks`, updates streaks, and sends the recap push ("Ann won with 12.0 km. You: 2nd, 6.0 km. 1 of 2 hit 10 km."). The first cron after deploying only records the current week and sends nothing.
+`closeWeekIfNeeded()` runs once per week, on the first cron after Monday 00:00 in `LEADERBOARD_TZ`. It claims the week in `app_state` (`recap_week`), so two crons that overlap can't both close it. It writes each member's totals to `weekly_results`, records who won and who hit the target in `season_weeks`, updates streaks, and sends the recap push ("Ann won with 12.0 km. You: 2nd, 6.0 km. 1 of 2 hit 30 Sweat."). The first cron after deploying only records the current week and sends nothing.
 
 `loadConfig(env)` runs on the first request or cron. If settings are missing, every request returns 500 and the log names the missing settings.

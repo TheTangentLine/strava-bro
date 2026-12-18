@@ -7,7 +7,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { createServices } from './services.js';
 import { StravaError } from './strava.js';
 import { PENDING_TTL_MS, INVITE_WINDOW_MS } from './sync.js';
-import { buildLeaderboard, listMembers } from './leaderboard.js';
+import { buildLeaderboard, listMembers, memberActivities } from './leaderboard.js';
 import { currentWeek } from './time.js';
 import { defaultNickname, cleanNickname } from './names.js';
 import { TargetError } from './targets.js';
@@ -120,11 +120,12 @@ export function createApp() {
   }
 
   async function profile(db, athleteId) {
-    const a = await db.one('SELECT nickname, share_opt_in, onboarded, last_sync_at FROM athletes WHERE id = ?', athleteId);
+    const a = await db.one('SELECT nickname, share_opt_in, share_activities, onboarded, last_sync_at FROM athletes WHERE id = ?', athleteId);
     if (!a) throw new HttpError(401, 'Not signed in');
     return {
       nickname: a.nickname,
       shareOptIn: a.share_opt_in === 1,
+      shareActivities: a.share_activities === 1,
       onboarded: a.onboarded === 1,
       lastSyncAt: a.last_sync_at ? new Date(a.last_sync_at).toISOString() : null,
     };
@@ -310,8 +311,11 @@ export function createApp() {
     const { db } = svc(c);
     const nickname = cleanNickname(body(c).nickname);
     if (!nickname) return c.json({ error: 'Pick a name between 1 and 24 characters.' }, 400);
-    await db.run('UPDATE athletes SET nickname = ?, share_opt_in = ?, onboarded = 1 WHERE id = ?',
-      nickname, body(c).shareOptIn === true ? 1 : 0, c.get('athleteId'));
+    // shareActivities is optional (onboarding doesn't send it): left as it is when missing.
+    const shareActivities = typeof body(c).shareActivities === 'boolean' ? (body(c).shareActivities ? 1 : 0) : null;
+    await db.run(`UPDATE athletes SET nickname = ?, share_opt_in = ?, onboarded = 1,
+                    share_activities = COALESCE(?, share_activities) WHERE id = ?`,
+      nickname, body(c).shareOptIn === true ? 1 : 0, shareActivities, c.get('athleteId'));
     return c.json(await profile(db, c.get('athleteId')));
   });
 
@@ -330,6 +334,17 @@ export function createApp() {
     return c.json({ ...result, inviteCode: config.inviteCode });
   });
 
+  // Someone's activities this week, for the People screen. Only between two people who both
+  // share their activities (a separate opt-in). Stats only: never titles.
+  app.get('/api/members/:key/activities', async (c) => {
+    const { db, config } = svc(c);
+    const result = await memberActivities(db, {
+      viewerId: c.get('athleteId'), key: c.req.param('key'), week: currentWeek(config.timeZone), timeZone: config.timeZone,
+    });
+    if (result.error) return c.json({ error: result.error }, result.status);
+    return c.json(result);
+  });
+
   app.get('/api/leaderboard', async (c) => {
     const { db, config, targets, weekly } = svc(c);
     const viewerId = c.get('athleteId');
@@ -342,11 +357,12 @@ export function createApp() {
     if (!board) return c.json({ error: 'Not signed in' }, 401);
     const recap = await weekly.recapFor(viewerId, board.sharing);
     if (target.active) {
-      // Progress always counts runs and walks together, whatever sport filter is on.
+      // Progress always counts runs and walks together, whatever sport filter is on. The run and
+      // walk km are shown beside the Sweat as raw stats.
       const all = board.sport === 'all' ? board : await buildLeaderboard(db, { ...opts, sport: 'all' });
       const reached = all.entries.filter((e) => goalHit(target.active, e));
       Object.assign(target.active, {
-        you: { run: all.me.runDistance, walk: all.me.walkDistance },
+        you: { sweat: all.me.sweat, run: all.me.runDistance, walk: all.me.walkDistance },
         members: all.entries.length,
         reached: reached.length,
         reachedKeys: reached.map((e) => e.key),

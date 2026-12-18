@@ -691,7 +691,20 @@ input[type="text"]:focus { outline: none; border-color: rgb(255 255 255 / 0.45);
   padding: 10px 0;
   border-top: 0.5px solid rgb(255 255 255 / 0.12);
 }
-.member:first-child { border-top: 0; }
+.members-list > li:first-child .member { border-top: 0; }
+.member-button {
+  grid-template-columns: 38px 1fr auto auto;
+  width: 100%;
+  background: none;
+  border-left: 0; border-right: 0; border-bottom: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.member-button:active { opacity: 0.7; }
+.member-button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 12px; }
+.member-chevron { color: var(--muted); font-size: 24px; line-height: 1; }
 .member .avatar { grid-area: auto; }
 .member-text { display: flex; flex-direction: column; min-width: 0; }
 .member-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -827,4 +840,3 @@ input[type="text"]:focus { outline: none; border-color: rgb(255 255 255 / 0.45);
   overflow-wrap: anywhere;
 }
 .small-button { width: auto; min-height: 40px; padding: 0 18px; flex: none; }
-.target-value.two-part { font-size: 25px; }

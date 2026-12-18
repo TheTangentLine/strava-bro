@@ -8,8 +8,49 @@ import { parseHeadersFile } from '../dev/node-host.js';
 import { PURGE_CRON } from '../src/jobs.js';
 import { loadConfig, ConfigError } from '../src/config.js';
 import {
-  formatDuration, formatDistance, rankEntries, gapLine, initials,
+  formatDuration, formatDistance, rankEntries, gapLine, initials, formatSweat, formatMetric, goalProgress,
 } from '../public/format.js';
+import { activitySweat, tooFast, goalHit, describeGoal, formatSweat as serverFormatSweat } from '../src/goal.js';
+
+test('Sweat: the SWEAT.md reference points and worked examples', () => {
+  const sweat = (km, minutes, elevation = 0) => activitySweat({ distance: km * 1000, movingTime: minutes * 60, elevation });
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
+  near(sweat(1, 12), 1);    // 1 km walked at 12:00/km
+  near(sweat(1, 6), 2);     // 1 km run at 6:00/km
+  near(sweat(5, 75), 4);    // §5.1
+  near(sweat(5, 35), 60 / 7);
+  near(sweat(10, 40), 30);
+  // Elevation weight λ = 5 in this app (SWEAT.md v1.0 has 10): 100 m over 5 km is +10%.
+  near(sweat(5, 60, 100), 5.5);
+  near(sweat(5, 30, 300), 13);
+  near(sweat(5, 60, 200), 6);
+  assert.equal(sweat(5, 0), 0);  // no moving time
+  assert.equal(sweat(0, 30), 0);
+  near(sweat(5, 30, -50), 10);   // bad elevation counts as flat
+  // Over 25 km/h on average scores nothing (a bus with the watch on); exactly 25 still counts.
+  assert.equal(sweat(20, 20), 0);   // 60 km/h
+  near(sweat(25, 60), 125);         // 25 km/h
+  assert.equal(sweat(25.1, 60), 0);
+  assert.equal(tooFast({ distance: 20000, movingTime: 1200 }), true);
+  assert.equal(tooFast({ distance: 5000, movingTime: 1800 }), false);
+  // 25 Sweat is 12.5 km of running at pace 6 in one go.
+  near(sweat(12.5, 75), 25);
+});
+
+test('Sweat goal and formatting', () => {
+  assert.equal(goalHit({ sweat: 30 }, { sweat: 29.9999999 }), true);
+  assert.equal(goalHit({ sweat: 30 }, { sweat: 29.95 }), false);
+  assert.equal(goalHit(null, { sweat: 100 }), false);
+  assert.equal(describeGoal({ sweat: 30 }), '30 Sweat');
+  // Never rounded up, so "30.0" only shows once 30 is reached.
+  assert.equal(formatSweat(29.96, 'en-US'), '29.9 Sweat');
+  assert.equal(formatSweat(29.9999999, 'en-US'), '30.0 Sweat');
+  assert.equal(formatSweat(0, 'en-US'), '0.0 Sweat');
+  assert.equal(serverFormatSweat(12.36), '12.3 Sweat');
+  assert.equal(formatMetric('sweat', 8.57, 'en-US'), '8.5 Sweat');
+  assert.equal(goalProgress({ sweat: 30 }, { sweat: 15 }), 0.5);
+  assert.equal(goalProgress({ sweat: 30 }, { sweat: 45 }), 1);
+});
 
 test('sportFilter: run and walk lists', () => {
   assert.match(sportFilter('run').sql, /^sport_type IN \(/);
@@ -56,7 +97,9 @@ test('toActivityRow keeps only the needed fields, and skips private activities a
     distance: 8210, moving_time: 2640, total_elevation_gain: 45, map: { polyline: 'x' }, average_heartrate: 150,
   }, 101, 1000);
   assert.deepEqual(Object.keys(row).sort(),
-    ['athleteId', 'distance', 'fetchedAt', 'id', 'movingTime', 'name', 'sportType', 'startDate']);
+    ['athleteId', 'distance', 'elevation', 'fetchedAt', 'id', 'movingTime', 'name', 'sportType', 'startDate']);
+  assert.equal(row.elevation, 45);
+  assert.equal(toActivityRow({ id: 11, type: 'Run', start_date: '2026-12-15T20:30:00Z', total_elevation_gain: -3 }, 1).elevation, 0);
   assert.equal(row.name.length, 200);
   assert.equal(row.sportType, 'TrailRun');
   assert.equal(row.startDate, Date.parse('2026-12-15T20:30:00Z'));
@@ -124,12 +167,12 @@ test('initials', () => {
   assert.equal(initials('!!!'), '?');
 });
 
-test('upsertActivities: 12 rows per statement, under D1\'s 100 bound parameters', () => {
+test('upsertActivities: 11 rows per statement, under D1\'s 100 bound parameters', () => {
   const made = [];
   const db = { stmt: (sql, ...params) => (made.push({ sql, params }), made.at(-1)) };
-  const row = (id) => ({ id, athleteId: 1, name: '', sportType: 'Run', startDate: 1, distance: 1, movingTime: 1, fetchedAt: 1 });
+  const row = (id) => ({ id, athleteId: 1, name: '', sportType: 'Run', startDate: 1, distance: 1, movingTime: 1, elevation: 0, fetchedAt: 1 });
   upsertActivities(db, Array.from({ length: 30 }, (_, i) => row(i + 1)));
-  assert.deepEqual(made.map((m) => m.params.length), [96, 96, 48]);
+  assert.deepEqual(made.map((m) => m.params.length), [99, 99, 72]);
   assert.equal(upsertActivities(db, []).length, 0);
 });
 
