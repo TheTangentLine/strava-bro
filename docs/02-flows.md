@@ -138,11 +138,11 @@ sequenceDiagram
 |-------|--------|
 | `activity` + `create` | Fetch, then upsert if it's this week |
 | `activity` + `update` (title, type or privacy) | Fetch again, then upsert or delete |
-| `activity` + `delete` | Delete the row. No fetch. |
-| Activity made "Only You" | With `activity:read`, Strava sends a **delete** event, so the row is deleted |
+| `activity` + `delete` | Fetch it from Strava first, like an update: delete the row only if Strava no longer shows it (404 or 403). A forged delete for an activity that still exists changes nothing. |
+| Activity made "Only You" | With `activity:read`, Strava sends a **delete** event; the fetch fails (or returns it as "Only You", which is skipped), so the row is deleted |
 | Activity made visible again | Strava sends a **create** event, so it's fetched and upserted |
 | Fetch returns 404 or 403 | Delete the row |
-| `athlete` + `update` with `authorized: "false"` | Delete the athlete. Their activities and sessions go with them (cascade). |
+| `athlete` + `update` with `authorized: "false"` | Ask Strava first: list one activity with the athlete's tokens. If Strava refuses them (400 or 401), delete the athlete; their activities and sessions go with them (cascade). If Strava still accepts them, the event is forged: ignore and log. If Strava can't be reached, keep the data and log. |
 | Unknown `owner_id` | Ignore |
 | Wrong `subscription_id` | Ignore and log |
 

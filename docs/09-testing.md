@@ -55,7 +55,7 @@ flowchart LR
 | 12 | Webhook `create` for a new activity this week | Appears after `host.idle()` |
 | 13 | Webhook `update` where the mock now returns `private: true` | Row removed |
 | 14 | Webhook `delete` | Row removed |
-| 15 | Webhook athlete `authorized: "false"` | Athlete, activities and sessions gone. `/api/me` returns 401. |
+| 15 | Webhook athlete `authorized: "false"` | While Strava still accepts their tokens (a forged event): nothing deleted. After they really revoke: athlete, activities and sessions gone, `/api/me` returns 401. |
 | 16 | Webhook with a wrong `subscription_id` (when set) | Ignored |
 | 17 | Expired token in DB, then `/api/sync` | Mock saw a refresh. New tokens stored. Sync OK. |
 | 18 | `/api/sync` twice within 60 s | Second returns `429` with `retryAfter` |

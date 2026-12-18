@@ -107,10 +107,23 @@ export function createSync({ config, db, strava, overtakes = null, log = console
     const { object_type: type, aspect_type: aspect, object_id: rawId, owner_id: ownerId } = event ?? {};
     const objectId = Number(rawId);
 
+    // Webhooks aren't signed: anyone who knows the subscription id could send one. So nothing is
+    // deleted on an event's word alone; Strava is asked first.
     if (type === 'athlete') {
       if (String(event.updates?.authorized) === 'false') {
         const id = Number(ownerId ?? rawId);
-        if (!Number.isSafeInteger(id)) return;
+        if (!Number.isSafeInteger(id) || !(await athleteExists(id))) return;
+        let revoked;
+        try {
+          revoked = !(await strava.stillAuthorized(id));
+        } catch (err) {
+          log.warn(`Couldn't confirm a deauthorisation with Strava (${err.message}); kept the data`);
+          return;
+        }
+        if (!revoked) {
+          log.warn('Ignored a deauthorisation event: Strava still accepts that athlete\'s tokens');
+          return;
+        }
         // Cascades to activities, sessions and votes.
         const { changes } = await db.run('DELETE FROM athletes WHERE id = ?', id);
         if (changes) log.info('Athlete deauthorised the app; deleted their data');
@@ -122,11 +135,9 @@ export function createSync({ config, db, strava, overtakes = null, log = console
     const athleteId = Number(ownerId);
     if (!Number.isSafeInteger(athleteId) || !(await athleteExists(athleteId))) return; // unknown owner
 
-    if (aspect === 'delete') {
-      await deleteActivity(objectId, athleteId);
-      return;
-    }
-    if (aspect !== 'create' && aspect !== 'update') return;
+    // A delete is checked like a create or update: the activity is only removed if Strava no
+    // longer shows it (404 or 403).
+    if (aspect !== 'create' && aspect !== 'update' && aspect !== 'delete') return;
 
     let activity;
     try {

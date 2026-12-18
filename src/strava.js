@@ -137,6 +137,22 @@ export function createStrava({ config, db, log = console }) {
     }
   }
 
+  /**
+   * Whether Strava still accepts this athlete's tokens: true, or false when it refuses them
+   * (they revoked access). Throws when Strava can't be asked (offline, rate limited).
+   * Used to confirm a deauthorisation webhook before deleting anyone's data, since webhooks
+   * aren't signed.
+   */
+  async function stillAuthorized(athleteId) {
+    try {
+      await apiGet(athleteId, '/athlete/activities?per_page=1');
+      return true;
+    } catch (err) {
+      if (err instanceof StravaError && (err.status === 400 || err.status === 401)) return false;
+      throw err;
+    }
+  }
+
   function getActivity(athleteId, activityId) {
     return apiGet(athleteId, `/activities/${encodeURIComponent(activityId)}`);
   }
@@ -204,5 +220,5 @@ export function createStrava({ config, db, log = console }) {
     }
   }
 
-  return { authorizeUrl, exchangeCode, accessToken, listActivitiesAfter, getActivity, revokeToken };
+  return { authorizeUrl, exchangeCode, accessToken, listActivitiesAfter, getActivity, stillAuthorized, revokeToken };
 }

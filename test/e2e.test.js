@@ -385,6 +385,11 @@ test('12–14. Webhook create, update to private, delete', async () => {
   await ctx.host.idle();
   assert.ok(activityRow(id));
 
+  // A forged delete (the activity is still on Strava) is ignored.
+  await webhook({ object_type: 'activity', aspect_type: 'delete', object_id: id, owner_id: athleteId });
+  await ctx.host.idle();
+  assert.ok(activityRow(id));
+
   mock.removeActivity(id);
   await webhook({ object_type: 'activity', aspect_type: 'delete', object_id: id, owner_id: athleteId });
   await ctx.host.idle();
@@ -423,6 +428,14 @@ test('15. Webhook athlete authorized false', async () => {
   const count = (table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE athlete_id = ?`).get(athleteId).n;
   assert.equal(count('activities'), 1);
 
+  // A forged event (Strava still accepts their tokens) deletes nothing.
+  await webhook({ object_type: 'athlete', aspect_type: 'update', object_id: athleteId, owner_id: athleteId, updates: { authorized: 'false' } });
+  await ctx.host.idle();
+  assert.ok(athleteRow(athleteId));
+  assert.equal(count('activities'), 1);
+
+  // They really revoke the app in Strava: now the event is confirmed and everything goes.
+  mock.deauthorize(athleteId);
   await webhook({ object_type: 'athlete', aspect_type: 'update', object_id: athleteId, owner_id: athleteId, updates: { authorized: 'false' } });
   await ctx.host.idle();
   assert.equal(athleteRow(athleteId), undefined);

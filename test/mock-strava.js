@@ -133,6 +133,11 @@ export async function startMockStrava() {
     updateActivity(id, changes) {
       Object.assign(activities.get(id), changes);
     },
+    /** The athlete revokes the app in Strava: all their tokens stop working. */
+    deauthorize(athleteId) {
+      for (const [t, id] of accessTokens) if (id === athleteId) accessTokens.delete(t);
+      for (const [t, id] of refreshTokens) if (id === athleteId) refreshTokens.delete(t);
+    },
     removeActivity(id) {
       activities.delete(id);
     },
