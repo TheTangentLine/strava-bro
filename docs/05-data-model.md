@@ -31,6 +31,8 @@ erDiagram
         REAL distance "metres"
         INTEGER moving_time "seconds"
         REAL elevation "total elevation gain, metres (0006)"
+        TEXT country "ISO code, from the time zone (0013)"
+        INTEGER together "1 if a group activity (0013)"
         INTEGER fetched_at "epoch ms, for the 7-day cap"
     }
 
@@ -263,6 +265,18 @@ Only the award's id and dates are kept, never the activity that earned it. An aw
 
 `migrations/0012_bare_minimum.sql` adds `athletes.bare_streak`: closed weeks in a row between 20.0 and 20.9 Sweat, for Bare Minimum.
 
+`migrations/0013_twins_traveller.sql` adds what Twins and The Traveller need: `activities.country`, `activities.together`, and a table of the countries where someone had 20 Sweat in a week. Its rows are deleted when they earn The Traveller, so there are never more than two per person.
+
+```sql
+ALTER TABLE activities ADD COLUMN country  TEXT;                        -- from the activity's time zone
+ALTER TABLE activities ADD COLUMN together INTEGER NOT NULL DEFAULT 0;  -- Strava lists it as a group activity
+CREATE TABLE award_countries (
+  athlete_id INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  country    TEXT    NOT NULL,
+  PRIMARY KEY (athlete_id, country)
+);
+```
+
 ## Mapping Strava fields to columns
 
 | Column | Strava field (`SummaryActivity` / `DetailedActivity`) | Notes |
@@ -274,6 +288,8 @@ Only the award's id and dates are kept, never the activity that earned it. An aw
 | `distance` | `distance` | metres |
 | `moving_time` | `moving_time` | seconds |
 | `elevation` | `total_elevation_gain` | metres, negative or missing counts as 0. Used for Sweat. |
+| `country` | `timezone`, like `(GMT+07:00) Asia/Ho_Chi_Minh` | ISO 3166 code, from the list in `src/countries.js`. `start_latlng` is never read. |
+| `together` | `athlete_count` | 1 if it's over 1: Strava lists it as a group activity |
 
 Skip any activity where `private === true` or `visibility === 'only_me'`, and any that isn't a run or walk (`Run`, `TrailRun`, `VirtualRun`, `Walk`, `Hike`).
 
@@ -283,6 +299,7 @@ Skip any activity where `private === true` or `visibility === 'only_me'`, and an
 |------|-----------|-------------|
 | Activities | The end of their week, and never more than 7 days after being fetched | `purge()` every 15 min: `DELETE FROM activities WHERE start_date < :weekStart OR fetched_at < :now - 7 days` |
 | Athlete row and tokens | The person disconnects, or revokes in Strava | `/api/disconnect`, deauth webhook |
+| Countries for The Traveller (`award_countries`) | They earn it, or disconnect | `awards.check()`, cascade |
 | Sessions | 180 days without use, sign out, or disconnect | `purge()`, `/api/logout`, cascade |
 | Pending logins | 15 minutes, or collected | `purge()`, `/auth/status`, callback |
 | Weekly results | 2 days after their week ends | `purge()`, disconnect cascade |

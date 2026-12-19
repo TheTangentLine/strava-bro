@@ -1734,7 +1734,7 @@ function renderSettings() {
     h('section', { class: 'card privacy' },
       h('h2', null, 'Privacy'),
       h('p', null, h('strong', null, 'What this app keeps: '),
-        "your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, elevation gain, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips “Only You” activities."),
+        "your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, elevation gain, title, which country, and whether Strava lists it as a group activity). For The Traveller award it also remembers which countries you got 20 Sweat in, until you earn it. It doesn't keep rides or other sports, maps, routes, GPS locations, heart rate or photos, and it skips “Only You” activities."),
       h('p', null, h('strong', null, 'Who sees what: '),
         'everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals, your streak and the awards they earned you. Your individual activities stay private, unless you also turn on “Show my activities to the group”: then people who turned it on too can see each run and walk (day, sport, distance, time, climb and Sweat, never titles), and the awards you got for single activities. Awards belong to your account, so one you won in another room shows too.'),
       h('p', null, h('strong', null, 'How long: '),

@@ -358,6 +358,10 @@ Sharing activities takes both opt-ins: `share_opt_in` (weekly totals) and `share
 
 Awards are worked out in `src/awards.js`: after every sync for the ones a week's activities can earn, and when the week closes for wins, Bare Minimum and By a Whisker (its weekend is Saturday and Sunday in `LEADERBOARD_TZ`). Winning counts only in a room with 5 or more people sharing that week (`MIN_TEAM`). Good weeks are 20 Sweat or more, whatever the room's target (`AWARD_SWEAT`). Only Well Done depends on the target: 150% of it, counting targets of 20 or more. In several rooms, the lowest of those counts.
 
+**Twins** goes to both people when two runs or walks in the same room match: Strava lists at least one as a group activity (the first one uploaded can still say it was alone), they started within 15 minutes of each other, both are 500 m or more, and the shorter is at least 80% of the longer. Both people must share in that room. Strava can take a while to link two uploads, so it may come with a later sync; if that only happens after the week ends, it's missed.
+
+**The Traveller** needs 20 Sweat in one week inside each of 3 countries. Two countries in one week each need 20 of their own. The country comes from the activity's time zone, so territories with their own ISO code (Hong Kong, Guam) count separately.
+
 ### Push notifications
 
 `GET /api/push` → `{ "enabled": true, "publicKey": "BDNt…", "devices": 1 }`. `enabled` is false when `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` is missing; everything else in the app still works.

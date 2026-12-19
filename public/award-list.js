@@ -9,6 +9,7 @@ export const AWARDS = [
   { id: 'first-sweat', name: 'First Sweat', tier: 'easy', from: 'week', how: 'Get 20 Sweat in a week.' },
   { id: 'snail', name: 'Snail Mail', tier: 'easy', from: 'activity', how: 'Walk 10 km in one go.' },
   { id: 'rooster', name: 'Up Before the Rooster', plate: 'BEFORE THE ROOSTER', tier: 'easy', from: 'activity', how: 'Start a run before 5:30 am.' },
+  { id: 'twins', name: 'Twins', tier: 'easy', from: 'activity', how: 'Run or walk with a friend from your room. Strava has to list it as a group activity.' },
   { id: 'mvp', name: 'MVP', tier: 'tricky', from: 'week', how: 'Win a week in a room with 5 or more people sharing.' },
   { id: 'mountain', name: 'Hill Yes', tier: 'tricky', from: 'activity', how: 'Climb 500 m in one week.' },
   { id: 'half', name: 'Almost GOAT', tier: 'tricky', from: 'activity', how: 'Run a half marathon: 21.1 km in one run.' },
@@ -19,6 +20,7 @@ export const AWARDS = [
   { id: 'pool-party', name: 'Pool Party', tier: 'brutal', from: 'week', how: 'Get 20 Sweat five weeks in a row.' },
   { id: 'potato', name: 'Bare Minimum', tier: 'brutal', from: 'week', hint: 'Do just enough. Then do it again.', how: 'Finish five weeks in a row between 20.0 and 20.9 Sweat.' },
   { id: 'three-peat', name: 'Three-peat', tier: 'brutal', from: 'week', how: 'Win three weeks in a row, with 5 or more people sharing.' },
+  { id: 'traveller', name: 'The Traveller', tier: 'brutal', from: 'activity', how: 'Get 20 Sweat in a week in 3 different countries, however long it takes.' },
   { id: 'goat', name: 'GOAT', tier: 'brutal', from: 'activity', how: 'Run a full marathon: 42.2 km in one run.' },
 ];
 

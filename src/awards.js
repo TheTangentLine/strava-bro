@@ -3,7 +3,7 @@
 // Only the fact that it was earned is kept, never the activity. Once earned, it stays.
 import { AWARDS } from '../public/award-list.js';
 import { SPORT_GROUPS } from './leaderboard.js';
-import { activitySweat, tooFast } from './goal.js';
+import { activitySweat, MAX_SWEAT_KMH, tooFast } from './goal.js';
 import { localParts } from './time.js';
 
 /** Sweat that counts as a good week, in every room, whatever its target. */
@@ -14,8 +14,15 @@ export const MIN_TEAM = 5;
 export const WELL_DONE = 1.5;
 export const MARATHON_M = 42_195;
 export const HALF_MARATHON_M = 21_097;
+/** The Traveller: this many countries, each with a good week in it. */
+export const COUNTRIES = 3;
+/** Twins: both started within this long of each other, and the shorter activity is at least this much of the longer. */
+const TOGETHER_MS = 15 * 60 * 1000;
+const TOGETHER_PART = 0.8;
+const TOGETHER_MIN_M = 500;
 const EPSILON = 1e-6; // sums of floats
 const ROWS_PER_INSERT = 33; // 3 parameters each, under D1's 100
+const RUNS_AND_WALKS = [...SPORT_GROUPS.run, ...SPORT_GROUPS.walk].map((s) => `'${s}'`).join(', ');
 
 const isRun = (a) => SPORT_GROUPS.run.includes(a.sport_type);
 const isWalk = (a) => SPORT_GROUPS.walk.includes(a.sport_type);
@@ -36,6 +43,7 @@ export function awardsFromActivities(activities, { streak = 0, misses = 0, targe
   if (real.some((a) => isRun(a) && a.distance >= HALF_MARATHON_M)) out.push('half');
   if (real.some((a) => isRun(a) && a.distance >= MARATHON_M)) out.push('goat');
   if (real.reduce((n, a) => n + a.elevation, 0) >= 500) out.push('mountain');
+  if (real.some((a) => a.partners)) out.push('twins');
   const sweat = real.reduce((n, a) => n + activitySweat(a), 0);
   if (goodWeek(sweat)) out.push(...awardsFromGoodWeek(sweat, { streak, misses, target }));
   return out;
@@ -50,6 +58,36 @@ function awardsFromGoodWeek(sweat, { streak, misses, target }) {
     ...(target >= AWARD_SWEAT && sweat + EPSILON >= WELL_DONE * target ? ['well-done'] : []),
   ];
 }
+
+/** Countries with a good week's Sweat in them, from one week's activities. */
+export function goodCountries(activities) {
+  const sweat = new Map();
+  for (const a of activities) {
+    if (a.country) sweat.set(a.country, (sweat.get(a.country) ?? 0) + activitySweat({ ...a, movingTime: a.moving_time }));
+  }
+  return [...sweat].filter(([, n]) => goodWeek(n)).map(([country]) => country);
+}
+
+/**
+ * SQL for who did `act` (a run or a walk) with them: ids joined by commas, with "+" after the ones who already
+ * have Twins, or NULL. Strava must list either run as a group activity (the first one uploaded
+ * can still say it was alone), and both must share in the same room. Where they went isn't known.
+ */
+const PARTNERS_SQL = `
+  (SELECT GROUP_CONCAT(DISTINCT p.athlete_id || CASE WHEN EXISTS (
+            SELECT 1 FROM awards w WHERE w.athlete_id = p.athlete_id AND w.award_id = 'twins') THEN '+' ELSE '' END)
+     FROM room_members me
+     JOIN room_members them ON them.room_id = me.room_id AND them.athlete_id <> me.athlete_id
+     JOIN activities p ON p.athlete_id = them.athlete_id
+      AND p.start_date BETWEEN act.start_date - ${TOGETHER_MS} AND act.start_date + ${TOGETHER_MS}
+    WHERE me.athlete_id = act.athlete_id
+      AND me.share_opt_in = 1 AND me.onboarded = 1 AND them.share_opt_in = 1 AND them.onboarded = 1
+      AND act.sport_type IN (${RUNS_AND_WALKS}) AND p.sport_type IN (${RUNS_AND_WALKS})
+      AND (act.together = 1 OR p.together = 1)
+      AND MIN(act.distance, p.distance) >= ${TOGETHER_MIN_M}
+      AND MIN(act.distance, p.distance) >= ${TOGETHER_PART} * MAX(act.distance, p.distance)
+      AND act.distance * 3.6 <= ${MAX_SWEAT_KMH} * act.moving_time
+      AND p.distance * 3.6 <= ${MAX_SWEAT_KMH} * p.moving_time)`;
 
 /** A week that only just counts: 20.0 to 20.9 Sweat. */
 export const bareWeek = (sweat) => goodWeek(sweat) && sweat + EPSILON < AWARD_SWEAT + 1;
@@ -97,7 +135,10 @@ export function awardStatements(db, pairs, now) {
 }
 
 export function createAwards({ config, db, log = console }) {
-  /** After a sync: gives the athlete what this week's activities earned. Never fails the caller. */
+  /**
+   * After a sync: gives the athlete what this week's activities earned, and Twins to whoever went
+   * with them. Returns the athlete's new ones. Never fails the caller.
+   */
   async function check(athleteId, week, now = Date.now()) {
     try {
       // One query, to leave room in the subrequest budget: a row per activity, or a single
@@ -107,7 +148,9 @@ export function createAwards({ config, db, log = console }) {
                (SELECT GROUP_CONCAT(award_id) FROM awards WHERE athlete_id = a.id) AS held,
                (SELECT MIN(t.sweat_value) FROM targets t JOIN room_members m ON m.room_id = t.room_id
                  WHERE m.athlete_id = a.id AND t.status = 'active' AND t.sweat_value >= ${AWARD_SWEAT}) AS target,
-               act.sport_type, act.start_date, act.distance, act.moving_time, act.elevation
+               (SELECT GROUP_CONCAT(country) FROM award_countries WHERE athlete_id = a.id) AS countries,
+               act.sport_type, act.start_date, act.distance, act.moving_time, act.elevation, act.country,
+               ${PARTNERS_SQL} AS partners
           FROM athletes a
           LEFT JOIN activities act ON act.athlete_id = a.id AND act.start_date >= ? AND act.start_date < ?
          WHERE a.id = ?`, week.start, week.end, athleteId);
@@ -116,7 +159,23 @@ export function createAwards({ config, db, log = console }) {
       const [{ streak, misses, target, held: heldIds }] = rows;
       const held = new Set((heldIds ?? '').split(','));
       const fresh = awardsFromActivities(activities, { streak, misses, target, timeZone: config.timeZone }).filter((id) => !held.has(id));
-      if (fresh.length) await db.batch(awardStatements(db, fresh.map((id) => [athleteId, id]), now));
+      const statements = [];
+
+      // The Traveller: remember each new country, until there are enough.
+      const been = new Set((rows[0].countries ?? '').split(',').filter(Boolean));
+      const added = held.has('traveller') ? [] : goodCountries(activities).filter((c) => !been.has(c));
+      if (been.size + added.length >= COUNTRIES) {
+        if (!held.has('traveller')) fresh.push('traveller');
+        statements.push(db.stmt('DELETE FROM award_countries WHERE athlete_id = ?', athleteId));
+      } else if (added.length) {
+        statements.push(db.stmt(`INSERT OR IGNORE INTO award_countries (athlete_id, country)
+                                 VALUES ${added.map(() => '(?, ?)').join(', ')}`, ...added.flatMap((c) => [athleteId, c])));
+      }
+
+      const partners = new Set(activities.flatMap((a) => (a.partners ?? '').split(',')).filter((p) => p && !p.endsWith('+')));
+      const pairs = [...fresh.map((id) => [athleteId, id]), ...[...partners].map((id) => [Number(id), 'twins'])];
+      statements.push(...awardStatements(db, pairs, now));
+      if (statements.length) await db.batch(statements);
       return fresh;
     } catch (err) {
       log.error(`Award check failed: ${err.message}`);

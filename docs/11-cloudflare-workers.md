@@ -100,7 +100,7 @@ Every `fetch` to Strava **and every D1 query** in one invocation counts toward 5
 
 **Rule:** the catch-up cron processes athletes **in batches** under a fixed budget of 35 calls, oldest `last_sync_at` first, and only athletes not synced for `RECONCILE_HOURS` (6). It stops when the budget is used, and the next run carries on. It runs **hourly**, so even a large group is fully re-synced every 6 hours. See [section 6](#6-background-jobs-cron-triggers).
 
-The code counts every D1 call and every Strava `fetch` on a per-invocation counter (`db.budget.used`, in `src/db.js` and `src/strava.js`). A batch counts as one per statement. Activities are written 12 to a statement (96 bound parameters, under D1's 100), so a 100-activity week is 9 insert statements, not 100. Any invocation that uses 40 or more logs a warning.
+The code counts every D1 call and every Strava `fetch` on a per-invocation counter (`db.budget.used`, in `src/db.js` and `src/strava.js`). A batch counts as one per statement. Activities are written 9 to a statement (99 bound parameters, under D1's 100), so a 100-activity week is 12 insert statements, not 100. Any invocation that uses 40 or more logs a warning.
 
 If you ever outgrow the free plan, Workers Paid ($5 a month) raises subrequests to 10,000, CPU time to 30 s, and Time Travel to 30 days.
 

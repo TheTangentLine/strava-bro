@@ -1,6 +1,7 @@
 // Full syncs, webhook events, purge and catch-up. See docs/02-flows.md.
 import { currentWeek } from './time.js';
 import { isTracked } from './leaderboard.js';
+import { countryOf } from './countries.js';
 import { RECAP_KEEP_MS } from './weekly.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -9,8 +10,8 @@ export const SESSION_IDLE_MS = 180 * DAY_MS;
 export const CACHE_LIMIT_MS = 7 * DAY_MS;
 export const INVITE_WINDOW_MS = 60 * 60 * 1000;
 
-/** Subrequests one athlete's catch-up can use: token read, refresh (3), list, check, batch, awards (2). */
-export const CALLS_PER_SYNC = 10;
+/** Subrequests one athlete's catch-up can use: token read, refresh (3), list, check, batch (3), awards (3). */
+export const CALLS_PER_SYNC = 12;
 
 /** Maps a Strava activity to a row, or null if it must not be stored (private, or not a run or walk). */
 export function toActivityRow(a, athleteId, now = Date.now()) {
@@ -29,12 +30,14 @@ export function toActivityRow(a, athleteId, now = Date.now()) {
     distance: Number(a.distance) || 0,
     movingTime: Math.round(Number(a.moving_time) || 0),
     elevation: Math.max(0, Number(a.total_elevation_gain) || 0),
+    country: countryOf(a.timezone),
+    together: Number(a.athlete_count) > 1 ? 1 : 0,
     fetchedAt: now,
   };
 }
 
-// D1 allows 100 bound parameters per statement: 11 rows × 9 columns = 99.
-const ROWS_PER_INSERT = 11;
+// D1 allows 100 bound parameters per statement: 9 rows × 11 columns = 99.
+const ROWS_PER_INSERT = 9;
 const UPSERT_TAIL = `
   ON CONFLICT(id) DO UPDATE SET
     athlete_id  = excluded.athlete_id,
@@ -44,19 +47,21 @@ const UPSERT_TAIL = `
     distance    = excluded.distance,
     moving_time = excluded.moving_time,
     elevation   = excluded.elevation,
+    country     = excluded.country,
+    together    = excluded.together,
     fetched_at  = excluded.fetched_at`;
 
-/** Statements that insert or update activity rows, 11 rows to a statement. */
+/** Statements that insert or update activity rows, 9 rows to a statement. */
 export function upsertActivities(db, rows) {
   const out = [];
   for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
     const chunk = rows.slice(i, i + ROWS_PER_INSERT);
-    const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
     const params = chunk.flatMap((r) => [
-      r.id, r.athleteId, r.name, r.sportType, r.startDate, r.distance, r.movingTime, r.elevation, r.fetchedAt,
+      r.id, r.athleteId, r.name, r.sportType, r.startDate, r.distance, r.movingTime, r.elevation, r.country, r.together, r.fetchedAt,
     ]);
     out.push(db.stmt(
-      `INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, elevation, fetched_at)
+      `INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, elevation, country, together, fetched_at)
        VALUES ${values} ${UPSERT_TAIL}`,
       ...params,
     ));

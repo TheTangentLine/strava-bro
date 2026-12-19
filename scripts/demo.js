@@ -51,14 +51,14 @@ let nextId = 1000;
 
 // You (athlete 1) sign in through the Join screen; Strava (the mock) holds your activities.
 mock.setAthlete(1, 'Kha', 'Truong');
-for (const [f, sportType, name, km, min, elev] of [
+for (const [f, sportType, name, km, min, elev, people = 1] of [
   [0.10, 'Run', 'Morning Run', 8.2, 44, 45],
   [0.35, 'Walk', 'Evening Walk', 4.6, 52, 30],
   [0.45, 'Ride', 'Hill Ride (not counted)', 30.0, 72, 410],
   [0.60, 'Walk', 'Lunch Walk', 3.1, 38, 12],
-  [0.85, 'Run', 'Easy Run', 5.4, 31, 20],
+  [0.85, 'Run', 'Easy Run', 5.4, 31, 20, 2], // with Jo: refresh after joining to earn Twins
 ]) {
-  mock.addActivity({ id: ++nextId, athleteId: 1, start: when(f), sportType, name, distance: km * 1000, movingTime: min * 60, elevation: elev });
+  mock.addActivity({ id: ++nextId, athleteId: 1, start: when(f), sportType, name, distance: km * 1000, movingTime: min * 60, elevation: elev, athlete_count: people });
 }
 
 // Two rooms: room 1 (from the migrations) gets the code "demo", and a second room "work".
@@ -71,7 +71,7 @@ const workRoom = db.prepare("SELECT id FROM rooms WHERE invite_code = 'work'").g
 const friends = [
   [2, 'Sam K.', [['Run', 12.1, 61, 80], ['Run', 10.4, 55, 40]]],
   [3, 'Alex T.', [['Walk', 8.4, 96, 50], ['Walk', 5.2, 60, 20]]],
-  [4, 'Jo P.', [['Walk', 6.3, 75, 30], ['Run', 5.0, 29, 15]]],
+  [4, 'Jo P.', [['Walk', 6.3, 75, 30], ['Run', 5.0, 29, 15, 0.85]]],
   [5, 'Mia R.', [['Hike', 9.8, 160, 640]]],
   [6, 'Ben L.', []],
 ];
@@ -87,8 +87,8 @@ const addMember = db.prepare(`
 for (const [id, nickname, acts] of friends) {
   addAthlete.run(id, nickname, `demo-${id}`, `demo-${id}`, now - 5 * 60_000, now);
   addMember.run(1, id, nickname, now - 70 * 86_400_000);
-  acts.forEach(([sportType, km, min, elev], i) => addActivity.run(
-    ++nextId, id, sportType, sportType, when((i + 1) / (acts.length + 1)), km * 1000, min * 60, elev, now));
+  acts.forEach(([sportType, km, min, elev, f], i) => addActivity.run(
+    ++nextId, id, sportType, sportType, when(f ?? (i + 1) / (acts.length + 1)), km * 1000, min * 60, elev, now));
 }
 
 // Jo and Ben are in Work crew too, with Priya (only there), under their work names.
@@ -135,7 +135,7 @@ for (const [winner, hits] of seasonHistory) {
 }
 
 // Friends already have some awards. Yours come from your first sync.
-for (const [id, list] of [[2, ['first-sweat', 'mvp', 'pace-five']], [3, ['first-sweat', 'snail']], [5, ['first-sweat', 'mvp', 'mountain', 'ghost']]]) {
+for (const [id, list] of [[2, ['first-sweat', 'mvp', 'pace-five']], [3, ['first-sweat', 'snail']], [5, ['first-sweat', 'mvp', 'mountain', 'ghost', 'traveller']]]) {
   for (const a of list) db.prepare('INSERT INTO awards (athlete_id, award_id, earned_at, seen_at) VALUES (?, ?, ?, ?)').run(id, a, prevWeek.end, now);
 }
 

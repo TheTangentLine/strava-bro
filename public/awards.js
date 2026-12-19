@@ -609,6 +609,110 @@ const models = {
     drop(g, 0.11, [-0.56, 0.82, 0.26], 0.6);
   },
 
+  twins(g) {
+    // Two high-tops full of sweat, tied together so nobody gets dropped.
+    const cream = vinyl(0xfaf3e3, { roughness: 0.8 });
+    const coral = vinyl(0xe5533d);
+    const canvas = vinyl(0xf7b733, { roughness: 0.65, clearcoat: 0.15 });
+    const shoe = (side, mood) => {
+      const b = group(g, [side * 0.5, 0, -0.12], [0, side * 0.42, 0], 1.06);
+      // a sole with round ends, and a stripe around it
+      for (const [w, y, h, m] of [[1, 0.11, 0.2, cream], [1.025, 0.12, 0.05, coral]]) {
+        drum(b, 0.45 * w, 0.45 * w, h, m, [0, y, 0.34]);
+        drum(b, 0.37 * w, 0.37 * w, h, m, [0, y, -0.38]);
+        put(b, new CylinderGeometry(0.585 * w, 0.585 * w, h, 4, 1, false, Math.PI / 4), m, [0, y, -0.02], { scale: [0.99, 1, 0.9] });
+      }
+      // a big round toe, the instep, and the ankle behind it
+      ball(b, 0.44, canvas, [0, 0.42, 0.34], { scale: [0.98, 0.88, 1] });
+      ball(b, 0.4, canvas, [0, 0.58, 0.02], { scale: [0.92, 1.05, 1.05], rot: [-0.5, 0, 0] });
+      lathe(b, [[0, 0.2], [0.38, 0.2], [0.385, 0.5], [0.33, 0.85], [0.31, 1.1], [0.34, 1.34], [0, 1.34]], canvas, [0, 0, -0.36]);
+      box(b, [0.1, 0.5, 0.06], 0.025, coral, [0, 0.95, -0.7]); // heel tab
+      // the collar, brimming over
+      ring(b, 0.31, 0.075, cream, [0, 1.35, -0.36], { rot: [Math.PI / 2, 0, 0] });
+      ball(b, 0.31, sweat(), [0, 1.37, -0.36], { scale: [1, 0.28, 1] });
+      box(b, [0.3, 0.42, 0.09], 0.04, cream, [0, 1.3, 0.0], { rot: [0.22, 0, 0] }); // tongue
+      for (const [y, z, w] of [[1.08, 0.02, 0.17], [0.97, 0.12, 0.2], [0.86, 0.24, 0.22]]) {
+        for (const s of [-1, 1]) limb(b, [[s * -w, y - 0.06, z - 0.02], [0, y + 0.01, z + 0.07], [s * w, y + 0.05, z - 0.04]], 0.028, cream);
+      }
+      ball(b, 0.45, cream, [0, 0.23, 0.35], { scale: [0.99, 0.34, 1] }); // rubber toe
+      const f = group(b, [0, 0, 0.34], [0, side * -0.3, 0]);
+      face(f, { y: 0.57, z: 0.437, gap: 0.16, r: 0.075, bend: 0.45, mood, mouthY: 0.14, mouthW: 0.09 });
+      drop(b, 0.13, [side * 0.3, 0.72, 0.6], 0);
+      drop(b, 0.16, [side * 0.36, 1.08, -0.2], 0);
+    };
+    shoe(-1, 'grin');
+    shoe(1, 'pant');
+    // one lace between them, tied in a bow
+    limb(g, [[-0.5, 1.1, 0.0], [-0.26, 1.04, 0.22], [0, 1.02, 0.28], [0.26, 1.04, 0.22], [0.5, 1.1, 0.0]], 0.036, coral);
+    for (const s of [-1, 1]) {
+      limb(g, [[0, 1.02, 0.3], [s * 0.18, 1.2, 0.34], [s * 0.29, 1.07, 0.34], [s * 0.15, 0.97, 0.33], [0, 1.02, 0.3]], 0.034, coral);
+      limb(g, [[0, 1.02, 0.3], [s * 0.08, 0.86, 0.36], [s * 0.13, 0.7, 0.38]], 0.032, coral);
+    }
+    ball(g, 0.075, coral, [0, 1.02, 0.32]);
+    for (const [size, pos, t] of [[0.24, [-0.58, 1.86, -0.3], 0.3], [0.16, [-0.24, 2.0, -0.3], -0.1], [0.22, [0.6, 1.9, -0.3], -0.35], [0.15, [0.28, 2.1, -0.3], 0.15], [0.18, [-1.08, 1.46, -0.1], 0.9], [0.18, [1.08, 1.42, -0.1], -0.9]]) drop(g, size, pos, t);
+    ball(g, 0.5, sweat(), [-0.1, 0, 0.5], { scale: [1.6, 0.05, 0.85] });
+  },
+
+  traveller(g) {
+    // A backpack that has been through a lot of airports.
+    const canvas = vinyl(0x2f8f83, { roughness: 0.75, clearcoat: 0.05 });
+    const dark = vinyl(0x1f665f, { roughness: 0.75, clearcoat: 0.05 });
+    const leather = vinyl(0xb8703a, { roughness: 0.6 });
+    const brass = metal(GOLD);
+    const b = group(g, [0, 0.2, 0], [0, -0.22, 0.03]);
+    b.userData.lid = canvas;
+    box(b, [1.28, 1.36, 0.8], 0.3, canvas, [0, 0.74, 0]);
+    box(b, [1.36, 0.46, 0.92], 0.2, dark, [0, 1.4, 0.01]); // the lid
+    box(b, [0.94, 0.44, 0.24], 0.1, dark, [0, 0.36, 0.42]); // front pocket
+    limb(b, [[-0.38, 0.5, 0.545], [0, 0.49, 0.555], [0.38, 0.5, 0.545]], 0.016, brass);
+    box(b, [0.07, 0.14, 0.04], 0.015, brass, [0.3, 0.44, 0.56]);
+    for (const s of [-1, 1]) {
+      box(b, [0.13, 0.42, 0.05], 0.02, leather, [s * 0.4, 1.28, 0.46]);
+      box(b, [0.19, 0.12, 0.06], 0.02, brass, [s * 0.4, 1.12, 0.46]);
+      limb(b, [[s * 0.42, 1.44, -0.4], [s * 0.6, 1.1, -0.62], [s * 0.56, 0.5, -0.6], [s * 0.46, 0.2, -0.38]], 0.075, leather); // shoulder straps
+    }
+    face(b, { y: 0.94, z: 0.405, gap: 0.2, r: 0.085, bend: 3, mood: 'pant', mouthY: 0.18, mouthW: 0.12 });
+    // a sleeping mat, rolled up on top
+    const mat = vinyl(0xf0a23a, { roughness: 0.9, clearcoat: 0 });
+    put(b, new CapsuleGeometry(0.2, 1.1, 10, 32), mat, [0, 1.8, 0], { rot: [0, 0, Math.PI / 2] });
+    for (const s of [-1, 1]) {
+      drum(b, 0.2, 0.2, 0.04, mat, [s * 0.72, 1.8, 0], { rot: [0, 0, Math.PI / 2] });
+      for (const r of [0.06, 0.12, 0.175]) ring(b, r, 0.012, vinyl(0xb86f1c), [s * 0.742, 1.8, 0], { rot: [0, Math.PI / 2, 0] });
+      ring(b, 0.205, 0.035, leather, [s * 0.4, 1.8, 0], { rot: [0, Math.PI / 2, 0] });
+    }
+    // water bottle on one side, tin mug on the other
+    drum(b, 0.13, 0.13, 0.5, gloss(0xe5533d), [0.78, 0.62, 0.06]);
+    drum(b, 0.08, 0.1, 0.12, vinyl(0xf4efe3), [0.78, 0.92, 0.06]);
+    box(b, [0.34, 0.28, 0.38], 0.1, dark, [0.74, 0.36, 0.06]);
+    limb(b, [[-0.62, 1.04, 0.12], [-0.76, 0.98, 0.16], [-0.8, 0.86, 0.17]], 0.018, leather);
+    lathe(b, [[0, 0], [0.13, 0], [0.14, 0.03], [0.14, 0.24], [0.15, 0.26], [0.12, 0.25], [0.12, 0.05], [0, 0.04]], vinyl(0xf4efe3), [-0.82, 0.56, 0.18], { rot: [0, 0, -0.12], smooth: false });
+    ring(b, 0.07, 0.02, vinyl(0xf4efe3), [-0.97, 0.7, 0.18], { rot: [0, 0, 0] });
+    // three patches, one for each country: sun, hills, waves
+    const patch = (x, y, tilt, bg, draw) => {
+      const map = painted(128, 128, (c) => { c.fillStyle = bg; c.fillRect(0, 0, 128, 128); draw(c); });
+      const p = group(b, [x, y, 0.548], [0, 0, tilt]);
+      drum(p, 0.13, 0.13, 0.02, vinyl(0xfaf3e3, { roughness: 0.9 }), [0, 0, 0], { rot: [Math.PI / 2, 0, 0] });
+      put(p, new CylinderGeometry(0.11, 0.11, 0.02, 40), vinyl(0xffffff, { map, roughness: 0.9, clearcoat: 0 }), [0, 0, 0.006], { rot: [Math.PI / 2, Math.PI / 2, 0] });
+    };
+    const disc = (c, x, y, r, color) => { c.fillStyle = color; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); };
+    patch(-0.3, 0.3, 0.1, '#e8604a', (c) => disc(c, 64, 64, 30, '#ffd25a'));
+    patch(0, 0.29, -0.08, '#9cd3e6', (c) => { disc(c, 34, 124, 46, '#3f7a4c'); disc(c, 96, 128, 44, '#5f9b4f'); });
+    patch(0.3, 0.3, 0.06, '#2d5fa8', (c) => {
+      c.strokeStyle = '#f4efe3';
+      c.lineWidth = 9;
+      for (const y of [44, 68, 92]) { c.beginPath(); for (let x = 0; x <= 128; x += 4) c.lineTo(x, y + Math.sin(x / 10) * 7); c.stroke(); }
+    });
+    // legs in walking boots
+    for (const s of [-1, 1]) {
+      limb(g, [[s * 0.3, 0.42, 0.06], [s * 0.32, 0.2, 0.1]], 0.1, dark);
+      sneaker(g, [s * 0.32, 0, 0.14], [0, s * 0.25, 0], 0x8a5430, 1.35);
+    }
+    for (const [size, pos, t] of [
+      [0.17, [-0.46, 1.06, 0.42], 0.05], [0.13, [0.48, 0.86, 0.42], 0], [0.22, [-1.06, 1.72, 0.1], 0.9], [0.16, [-1.1, 1.34, 0.1], 1.1], [0.2, [1.08, 1.8, 0.1], -0.9], [0.14, [1.14, 1.42, 0.1], -1.1],
+    ]) drop(g, size, pos, t);
+    ball(g, 0.5, sweat(), [0.05, 0, 0.42], { scale: [1.5, 0.05, 0.85] });
+  },
+
   mountain(g) {
     const rock = vinyl(0x6f7fa3, { roughness: 0.85, clearcoat: 0 });
     const snow = vinyl(0xfbfbff, { roughness: 0.6 });

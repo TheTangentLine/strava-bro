@@ -619,9 +619,9 @@ test('catch-up syncs athletes oldest first, within the budget, and carries on af
   assert.ok(activityRow(id));
 
   // Later runs carry on with the rest (803 keeps failing; everyone else gets synced).
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 20; i++) {
     const next = await ctx.services().sync.reconcileSome({ budget: 35 });
-    if (next.left === 0 || next.left === next.failed) break;
+    if (next.left === 0) break;
   }
   const stale = db.prepare('SELECT COUNT(*) AS n FROM athletes WHERE id != 803 AND last_sync_at < ?')
     .get(Date.now() - 6 * 3600 * 1000).n;

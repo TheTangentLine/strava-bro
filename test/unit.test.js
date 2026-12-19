@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { sportFilter, TRACKED_TYPES, normaliseSport, athleteKey } from '../src/leaderboard.js';
 import { defaultNickname, cleanNickname } from '../src/names.js';
 import { toActivityRow, upsertActivities } from '../src/sync.js';
+import { countryOf } from '../src/countries.js';
 import { stripJsonc, readWranglerConfig } from '../dev/jsonc.js';
 import { parseHeadersFile } from '../dev/node-host.js';
 import { PURGE_CRON } from '../src/jobs.js';
@@ -95,9 +96,11 @@ test('toActivityRow keeps only the needed fields, and skips private activities a
   const row = toActivityRow({
     id: 5, name: 'n'.repeat(300), sport_type: 'TrailRun', type: 'Run', start_date: '2026-12-15T20:30:00Z',
     distance: 8210, moving_time: 2640, total_elevation_gain: 45, map: { polyline: 'x' }, average_heartrate: 150,
+    start_latlng: [10.8, 106.7], timezone: '(GMT+07:00) Asia/Ho_Chi_Minh', athlete_count: 2,
   }, 101, 1000);
   assert.deepEqual(Object.keys(row).sort(),
-    ['athleteId', 'distance', 'elevation', 'fetchedAt', 'id', 'movingTime', 'name', 'sportType', 'startDate']);
+    ['athleteId', 'country', 'distance', 'elevation', 'fetchedAt', 'id', 'movingTime', 'name', 'sportType', 'startDate', 'together']);
+  assert.deepEqual([row.country, row.together], ['VN', 1]);
   assert.equal(row.elevation, 45);
   assert.equal(toActivityRow({ id: 11, type: 'Run', start_date: '2026-12-15T20:30:00Z', total_elevation_gain: -3 }, 1).elevation, 0);
   assert.equal(row.name.length, 200);
@@ -108,6 +111,14 @@ test('toActivityRow keeps only the needed fields, and skips private activities a
   assert.equal(toActivityRow({ id: 10, sport_type: 'Swim', start_date: '2026-12-15T20:30:00Z' }, 1), null);
   assert.equal(toActivityRow({ id: 7, private: true, start_date: '2026-12-15T20:30:00Z' }, 1), null);
   assert.equal(toActivityRow({ id: 8, visibility: 'only_me', start_date: '2026-12-15T20:30:00Z' }, 1), null);
+});
+
+test('countryOf reads the country from Strava\'s time zone', () => {
+  assert.equal(countryOf('(GMT+10:00) Australia/Brisbane'), 'AU');
+  assert.equal(countryOf('(GMT+07:00) Asia/Saigon'), 'VN'); // an older name
+  assert.equal(countryOf('(GMT+00:00) Iceland'), 'IS');
+  assert.equal(countryOf('(GMT+00:00) UTC'), null);
+  assert.equal(countryOf(undefined), null);
 });
 
 test('loadConfig fails fast on missing settings and bad time zones', () => {
@@ -167,12 +178,12 @@ test('initials', () => {
   assert.equal(initials('!!!'), '?');
 });
 
-test('upsertActivities: 11 rows per statement, under D1\'s 100 bound parameters', () => {
+test('upsertActivities: 9 rows per statement, under D1\'s 100 bound parameters', () => {
   const made = [];
   const db = { stmt: (sql, ...params) => (made.push({ sql, params }), made.at(-1)) };
-  const row = (id) => ({ id, athleteId: 1, name: '', sportType: 'Run', startDate: 1, distance: 1, movingTime: 1, elevation: 0, fetchedAt: 1 });
+  const row = (id) => ({ id, athleteId: 1, name: '', sportType: 'Run', startDate: 1, distance: 1, movingTime: 1, elevation: 0, country: null, together: 0, fetchedAt: 1 });
   upsertActivities(db, Array.from({ length: 30 }, (_, i) => row(i + 1)));
-  assert.deepEqual(made.map((m) => m.params.length), [99, 99, 72]);
+  assert.deepEqual(made.map((m) => m.params.length), [99, 99, 99, 33]);
   assert.equal(upsertActivities(db, []).length, 0);
 });
 

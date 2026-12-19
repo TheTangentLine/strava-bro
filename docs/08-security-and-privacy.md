@@ -35,11 +35,13 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 |------|---------|----------------|----------|
 | Strava athlete ID | Yes | Nobody in the app (internal key only) | Until they leave |
 | Strava first name and last initial | Only as the default nickname, which they can change | Everyone in the group sees the nickname, whether they share and the day they joined (People screen). Totals only if they opt in. | Until they leave |
-| Profile photo, email, location | **No** | — | — |
+| Profile photo, email, home location | **No** | — | — |
 | Access and refresh tokens | Yes | Server only | Until they leave |
 | Run and walk sport type, start time, distance, moving time, total elevation gain | Yes, this week only | Owner. **Weekly totals only** (distance, time, Sweat) to the group if they opt in. | Until the week ends, 7 days at most |
 | Activity name | Yes, this week only | **Owner only** | Same as above |
 | Each activity's day, sport, distance, time, climb and Sweat | Yes, this week only | Owner. Also people in the group, only if you turn on **Show my activities to the group** (a second opt-in, off by default, needs sharing totals on) **and** they've turned it on too. | Same as above |
+| Each activity's country, and whether Strava lists it as a group activity (for Twins and The Traveller) | Yes, this week only. The country is worked out from the activity's time zone, never from coordinates. | Server only | Same as above |
+| Countries where you got 20 Sweat in a week (`award_countries`) | Two at most | Server only | Until you earn The Traveller, or leave |
 | Rides, swims and other sports, elevation profiles or streams | **No** | — | — |
 | Maps, routes, GPS, heart rate, power, photos | **No** | — | — |
 | "Only You" activities | **No** (not requested) | — | — |
@@ -61,7 +63,7 @@ Each room's code is shown to its members on the People screen, so anyone in a ro
 
 ## Privacy note for the Settings screen
 
-> **What this app keeps:** your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips "Only You" activities.
+> **What this app keeps:** your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, elevation gain, title, which country, and whether Strava lists it as a group activity). For The Traveller award it also remembers which countries you got 20 Sweat in, until you earn it. It doesn't keep rides or other sports, maps, routes, GPS locations, heart rate or photos, and it skips "Only You" activities.
 >
 > **Who sees what:** everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals, your streak and the awards they earned you. Your individual activities stay private, unless you also turn on “Show my activities to the group”: then people who turned it on too can see each run and walk (day, sport, distance, time, climb and Sweat, never titles), and the awards you got for single activities. Awards belong to your account, so one you won in another room shows too.
 >

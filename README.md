@@ -74,7 +74,7 @@ Tap a name with › to see their runs and walks this week: day, sport, distance,
 
 ### Awards
 
-Fourteen awards to collect, from First Sweat to GOAT. A padlock guards the ones you haven't earned (the grumpier it looks, the harder the award), and a few are secret until you earn them. A red number on the trophy says you've got a new one. Open it to spin it in 3D, or share it as a picture.
+Sixteen awards to collect, from First Sweat to GOAT. A padlock guards the ones you haven't earned (the grumpier it looks, the harder the award), and a few are secret until you earn them. A red number on the trophy says you've got a new one. Open it to spin it in 3D, or share it as a picture.
 
 <p align="center"><img src="docs/screenshots/awards.jpg" width="300" alt="Awards screen: earned awards in colour, grey padlocks with faces guarding the rest"></p>
 

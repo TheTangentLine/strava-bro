@@ -6,7 +6,7 @@ import { AWARDS, TIERS } from '../public/award-list.js';
 import { startTestApp, insertActivity } from './harness.js';
 import { currentWeek, weekendStart } from '../src/time.js';
 import { createRoom } from '../src/rooms.js';
-import { awardsFromActivities, awardsFromWeek, awardsFromWin } from '../src/awards.js';
+import { awardsFromActivities, awardsFromWeek, awardsFromWin, goodCountries } from '../src/awards.js';
 
 const TZ = 'Australia/Brisbane'; // UTC+10, no daylight saving
 const at = (hour, minute = 0) => Date.UTC(2026, 11, 15, hour - 10, minute);
@@ -55,6 +55,13 @@ test('rules: 20 Sweat, streaks and comebacks', () => {
   assert.deepEqual(awardsFromWeek(30, {}), ['first-sweat']);
   assert.deepEqual(from([act('Run', 15, 90)], { target: 20 }), ['first-sweat', 'well-done']);
   assert.deepEqual(awardsFromWeek(21, { misses: 1 }), ['first-sweat']);
+});
+
+test('rules: a country counts once it has 20 Sweat of its own in the week', () => {
+  const run = (country, km = 10, minutes = 60) => act('Run', km, minutes, { country });
+  assert.deepEqual(goodCountries([run('VN'), run('AU', 5, 30), run(null)]), ['VN']);
+  assert.deepEqual(goodCountries([run('VN', 5, 30), run('VN', 5, 30), run('JP', 10, 50)]), ['VN', 'JP']);
+  assert.deepEqual(goodCountries([run('VN', 40, 60)]), []); // a bus tour
 });
 
 test('the weekend starts on Saturday 00:00 local, also when the clocks change', () => {
@@ -169,6 +176,73 @@ test('Well Done comes straight after the sync that passes 150% of the target', a
   ctx.db.prepare("UPDATE targets SET sweat_value = 20 WHERE room_id = 1 AND status = 'active'").run();
   assert.deepEqual(await svc.awards.check(5, week), ['well-done']);
   ctx.db.prepare('DELETE FROM activities WHERE id = 6900').run();
+  ctx.db.prepare('DELETE FROM awards WHERE athlete_id = 5').run();
+});
+
+test('Twins goes to both friends when Strava lists the run as a group one', async () => {
+  const svc = ctx.services();
+  const start = week.start + 30 * 3_600_000;
+  const twins = () => ctx.db.prepare("SELECT athlete_id FROM awards WHERE award_id = 'twins' ORDER BY athlete_id").all().map((r) => r.athlete_id);
+  const run = (id, athleteId, o = {}) => insertActivity(ctx.db, { id, athleteId, name: '', sportType: 'Run', startDate: start, distance: 6000, movingTime: 2400, fetchedAt: Date.now(), ...o });
+  const set = (sql) => ctx.db.prepare(sql).run();
+  run(6801, 3);
+  run(6802, 4, { startDate: start + 120_000, distance: 5900 });
+  assert.deepEqual(await svc.awards.check(4, week), []); // same time, but Strava says both were alone
+  set('UPDATE activities SET together = 1 WHERE id = 6802');
+  for (const [change, undo] of [
+    ['distance = 4000', 'distance = 5900'], // too different
+    ["sport_type = 'Ride'", "sport_type = 'Run'"],
+    [`start_date = ${start + 20 * 60_000}`, `start_date = ${start + 120_000}`],
+    ['moving_time = 600', 'moving_time = 2400'], // 35 km/h
+  ]) {
+    set(`UPDATE activities SET ${change} WHERE id = 6802`);
+    assert.deepEqual(await svc.awards.check(4, week), [], change);
+    assert.deepEqual(await svc.awards.check(3, week), [], change);
+    set(`UPDATE activities SET ${undo} WHERE id = 6802`);
+  }
+  set('UPDATE room_members SET share_opt_in = 0 WHERE athlete_id = 3'); // Cat isn't sharing
+  assert.deepEqual(await svc.awards.check(4, week), []);
+  set('UPDATE room_members SET share_opt_in = 1 WHERE athlete_id = 3');
+  assert.deepEqual(twins(), []);
+  // Cat's upload came first, so only Dan's says it was a group run. Both get it.
+  assert.deepEqual(await svc.awards.check(4, week), ['twins']);
+  assert.deepEqual(twins(), [3, 4]);
+  assert.deepEqual(await svc.awards.check(3, week), []);
+  // A short walk together counts too, from 500 m.
+  set("DELETE FROM awards WHERE award_id = 'twins'");
+  set("UPDATE activities SET sport_type = 'Walk', distance = 490, moving_time = 480 WHERE id IN (6801, 6802)");
+  assert.deepEqual(await svc.awards.check(3, week), []);
+  set('UPDATE activities SET distance = 900, moving_time = 821 WHERE id IN (6801, 6802)');
+  assert.deepEqual(await svc.awards.check(3, week), ['twins']);
+  assert.deepEqual(twins(), [3, 4]);
+  // Eve joins another day's run with Dan, who already has it.
+  set('DELETE FROM activities WHERE id IN (6801, 6802)');
+  run(6803, 4, { startDate: start + 86_400_000 });
+  run(6804, 5, { startDate: start + 86_400_000 });
+  set('UPDATE activities SET together = 1 WHERE id = 6804');
+  assert.deepEqual(await svc.awards.check(4, week), []);
+  assert.deepEqual(twins(), [3, 4, 5]);
+  set('DELETE FROM activities WHERE id BETWEEN 6801 AND 6804');
+  set("DELETE FROM awards WHERE award_id = 'twins'");
+});
+
+test('The Traveller needs 3 countries, then forgets them', async () => {
+  const svc = ctx.services();
+  const countries = () => ctx.db.prepare('SELECT country FROM award_countries WHERE athlete_id = 5 ORDER BY country').all().map((r) => r.country);
+  ctx.db.prepare("INSERT INTO awards (athlete_id, award_id, earned_at) VALUES (5, 'first-sweat', 1)").run();
+  insertActivity(ctx.db, { id: 6950, athleteId: 5, name: '', sportType: 'Run', startDate: week.start + 43_200_000, distance: 10_000, movingTime: 3600, fetchedAt: Date.now() });
+  const fly = (country) => ctx.db.prepare('UPDATE activities SET country = ? WHERE id = 6950').run(country);
+  for (const [to, expected] of [['AU', ['AU']], ['VN', ['AU', 'VN']], ['VN', ['AU', 'VN']], [null, ['AU', 'VN']]]) {
+    fly(to);
+    assert.deepEqual(await svc.awards.check(5, week), []);
+    assert.deepEqual(countries(), expected);
+  }
+  fly('JP');
+  assert.deepEqual(await svc.awards.check(5, week), ['traveller']);
+  assert.deepEqual(countries(), []);
+  assert.deepEqual(await svc.awards.check(5, week), []); // nothing more is kept
+  assert.deepEqual(countries(), []);
+  ctx.db.prepare('DELETE FROM activities WHERE id = 6950').run();
   ctx.db.prepare('DELETE FROM awards WHERE athlete_id = 5').run();
 });
 
