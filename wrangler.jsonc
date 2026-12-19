@@ -31,7 +31,7 @@
     "crons": ["*/15 * * * *", "0 * * * *"]
   },
 
-  // Not secret. Secrets (STRAVA_CLIENT_SECRET, STRAVA_WEBHOOK_VERIFY_TOKEN, INVITE_CODE)
+  // Not secret. Secrets (STRAVA_CLIENT_SECRET, STRAVA_WEBHOOK_VERIFY_TOKEN, optional INVITE_CODE)
   // go in with `npx wrangler secret put`, and in .dev.vars for local development.
   "vars": {
     "BASE_URL": "https://weekly-leaderboard.khatruong06.workers.dev",

@@ -6,7 +6,7 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 
 | Threat | Mitigation |
 |--------|------------|
-| Someone finds the URL and joins | Invite code required for first sign-in. 20 wrong attempts in an hour locks `/auth/start` for that hour. Strava's 10-athlete cap is a backstop. |
+| Someone finds the URL and joins | A room code is required for first sign-in, and to join any other room. 20 wrong attempts in an hour locks `/auth/start` for that hour. Strava's 10-athlete cap is a backstop. |
 | Stolen client secret | A Worker secret on Cloudflare (encrypted, can't be read back), and `.dev.vars` locally (gitignored). Never sent to the browser, never in `wrangler.jsonc`. |
 | Stolen session cookie | `HttpOnly` (JavaScript can't read it), `Secure`, `SameSite=Lax`. Stored as a SHA-256 hash in the DB, so a DB leak doesn't hand out live sessions. |
 | CSRF (another site making requests as you) | `SameSite=Lax` cookies, and every `POST` must be `application/json`. Browsers can't send that cross-site without a CORS preflight, and the server never approves one. |
@@ -14,7 +14,7 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 | OAuth CSRF or login mix-up | Random `state` per sign-in, checked on callback, expires after 15 minutes |
 | Hijacking a sign-in from a leaked callback URL | The session is only given to whoever holds the separate `claim` cookie (`pl`), which never appears in a URL |
 | Fake webhook events | The subscription is set up with a secret `verify_token`. Events with the wrong `subscription_id` are dropped. Strava doesn't sign webhooks, and the subscription id is in `wrangler.jsonc` (public if the repo is), so nothing is trusted from the event itself: activity events, deletes included, are checked by fetching the activity from Strava, and a deauthorisation only deletes someone once Strava refuses their tokens. A fake event can't inject or delete data, only cause an extra API call. |
-| Direct access to the backend | There's no server to reach: the Worker is public HTTPS by design, and every route checks the invite code, session or webhook subscription. D1 is reachable only through the Worker's binding. |
+| Direct access to the backend | There's no server to reach: the Worker is public HTTPS by design, and every route checks the room code, session (and room membership) or webhook subscription. D1 is reachable only through the Worker's binding. |
 | Leaking Strava athlete IDs to friends | The board uses a hashed `key`, not the athlete ID |
 | Stale tokens after someone leaves | Disconnect revokes at Strava and deletes the row. The deauth webhook does the same. |
 | A big request body as DoS | JSON bodies capped at 10 kB (20 kB for webhooks) |
@@ -22,7 +22,7 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 ## Secrets checklist
 
 - [ ] `.dev.vars` is in `.gitignore`; production secrets are set with `wrangler secret put`, never in `wrangler.jsonc` (a unit test checks `vars`)
-- [ ] `STRAVA_WEBHOOK_VERIFY_TOKEN` and `INVITE_CODE` are random and not reused
+- [ ] `STRAVA_WEBHOOK_VERIFY_TOKEN` and room codes are random and not reused
 - [ ] Session tokens and claims come from `crypto.randomBytes(32)`, never `Math.random()`
 - [ ] Compare secrets with `crypto.timingSafeEqual`
 - [ ] Only you have access to the Cloudflare account. Any `wrangler d1 export` file is private and deleted within 7 days
@@ -48,7 +48,9 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 | Whether you won each week and hit the target | Two yes/no flags per week, no distances | Group, if you share | Until you leave |
 | Push subscription (endpoint and keys from your phone) | Only if you turn notifications on | Server only | Until you turn them off, sign out, or the push service says it's gone |
 
-The invite code is shown to signed-in members on the People screen, so anyone in the group can invite a friend. Change the `INVITE_CODE` secret if it leaks: existing members stay signed in.
+Each room's code is shown to its members on the People screen, so anyone in a room can invite a friend to it. If a code leaks, change it with `npm run room -- code <room> <new code>`: members stay in, and only the new code lets people in.
+
+**Rooms keep people apart.** Your name, sharing switches, streak, votes and winners are per room. People only see each other in a room they're both in: a board, People list, target vote or activity list never shows anyone from another room, and an overtake alert only goes to someone sharing in a room you share in, using your name there. What you share in one room isn't shared in another unless you turn it on there too. Only the owner can create rooms. Anyone in a room can rename it; the People screen shows who did it last.
 
 ## Consent design
 

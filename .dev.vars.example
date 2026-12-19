@@ -4,6 +4,7 @@ BASE_URL=http://localhost:8787
 STRAVA_CLIENT_ID=12345
 STRAVA_CLIENT_SECRET=from-strava.com/settings/api
 STRAVA_WEBHOOK_VERIFY_TOKEN=run-openssl-rand-hex-16
+# Optional: the first room's code. More rooms: npm run room -- create "Name" --local
 INVITE_CODE=blue-otter-42
 # Optional: push notifications. Generate with `npm run vapid -- --env`.
 # VAPID_PUBLIC_KEY=

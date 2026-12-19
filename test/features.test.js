@@ -226,9 +226,9 @@ test('Monday: the week closes once, with a recap, streaks and notifications', as
   ctx.db.prepare("UPDATE app_state SET value = ? WHERE key = 'recap_week'").run(String(prev.start));
   ctx.db.prepare("DELETE FROM targets").run();
   ctx.db.prepare("INSERT INTO targets (metric, value, sweat_value, proposed_by, status, created_at, decided_at) VALUES ('distance', 25, 25, 11, 'active', 0, 0)").run();
-  ctx.db.prepare('UPDATE athletes SET created_at = ?').run(prev.start - 1000);
-  ctx.db.prepare('UPDATE athletes SET target_streak = 2 WHERE id = 11').run();
-  ctx.db.prepare('UPDATE athletes SET target_streak = 4 WHERE id = 12').run();
+  ctx.db.prepare('UPDATE room_members SET joined_at = ?').run(prev.start - 1000);
+  ctx.db.prepare('UPDATE room_members SET target_streak = 2 WHERE athlete_id = 11').run();
+  ctx.db.prepare('UPDATE room_members SET target_streak = 4 WHERE athlete_id = 12').run();
   const add = ctx.db.prepare(`INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, fetched_at)
                               VALUES (?, ?, '', 'Run', ?, ?, 3600, ?)`);
   add.run(++nextId, 11, prev.start + 3600_000, 12 * KM, Date.now()); // 12 km in 60 min: 28.8 Sweat
@@ -239,7 +239,7 @@ test('Monday: the week closes once, with a recap, streaks and notifications', as
   const monday = week.start + 3600_000;
   await Promise.all([ctx.host.scheduled(PURGE_CRON, monday), ctx.host.scheduled('0 * * * *', monday)]);
 
-  const streak = (id) => ctx.db.prepare('SELECT target_streak AS s FROM athletes WHERE id = ?').get(id).s;
+  const streak = (id) => ctx.db.prepare('SELECT target_streak AS s FROM room_members WHERE athlete_id = ?').get(id).s;
   assert.equal(streak(11), 3);
   assert.equal(streak(12), 0);
   assert.equal(streak(13), 0);
@@ -312,7 +312,7 @@ test('winners: the Monday close records who won and who hit the target, for peop
 
 test('winners: all-time tally with ties, newest week first, people who stopped sharing are not named', async () => {
   const { weekly } = ctx.services();
-  const ins = ctx.db.prepare('INSERT INTO season_weeks (week_start, season, athlete_id, won, hit) VALUES (?, ?, ?, ?, ?)');
+  const ins = ctx.db.prepare('INSERT INTO season_weeks (week_start, season, room_id, athlete_id, won, hit) VALUES (?, ?, 1, ?, ?, ?)');
   const saved = ctx.db.prepare('SELECT * FROM season_weeks').all();
   ctx.db.prepare('DELETE FROM season_weeks').run();
   const w1 = currentWeek(TZ, Date.UTC(2025, 2, 5)).start; // years apart: nothing resets
@@ -320,19 +320,19 @@ test('winners: all-time tally with ties, newest week first, people who stopped s
   ins.run(w1, 2025, 11, 1, null); ins.run(w1, 2025, 12, 0, null);
   ins.run(w2, 2026, 11, 0, 1); ins.run(w2, 2026, 12, 1, 1); ins.run(w2, 2026, 13, 0, 0);
 
-  const h = await weekly.historyFor(11, true);
+  const h = await weekly.historyFor(11, 1, true);
   assert.deepEqual(h.weeks.map((w) => [w.start, w.winners.map((p) => p.nickname), w.reached, w.members]),
     [[new Date(w2).toISOString(), ['Ben'], 2, 3], [new Date(w1).toISOString(), ['Ann'], null, 2]]);
   // Ann and Ben: one win each and one week on target each: same rank. Cy doesn't share now: not listed.
   assert.deepEqual(h.tally.map((t) => [t.nickname, t.rank, t.wins, t.hits]), [['Ann', 1, 1, 1], ['Ben', 1, 1, 1]]);
 
   // If Ben stops sharing, his win stays recorded but he isn't named.
-  ctx.db.prepare('UPDATE athletes SET share_opt_in = 0 WHERE id = 12').run();
-  const h2 = await weekly.historyFor(11, true);
+  ctx.db.prepare('UPDATE room_members SET share_opt_in = 0 WHERE athlete_id = 12').run();
+  const h2 = await weekly.historyFor(11, 1, true);
   assert.deepEqual(h2.weeks[0].winners, []);
   assert.equal(h2.weeks[0].hadWinner, true);
   assert.deepEqual(h2.tally.map((t) => t.nickname), ['Ann']);
-  ctx.db.prepare('UPDATE athletes SET share_opt_in = 1 WHERE id = 12').run();
+  ctx.db.prepare('UPDATE room_members SET share_opt_in = 1 WHERE athlete_id = 12').run();
 
   // Old weeks aren't purged.
   await ctx.services().sync.purge();

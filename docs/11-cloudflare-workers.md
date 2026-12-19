@@ -188,7 +188,7 @@ The self-hosted Node version (Express, `better-sqlite3` in production, systemd) 
     "crons": ["*/15 * * * *", "0 * * * *"]
   },
 
-  // Not secret. Secrets (STRAVA_CLIENT_SECRET, STRAVA_WEBHOOK_VERIFY_TOKEN, INVITE_CODE)
+  // Not secret. Secrets (STRAVA_CLIENT_SECRET, STRAVA_WEBHOOK_VERIFY_TOKEN, optional INVITE_CODE)
   // go in with `npx wrangler secret put`, and in .dev.vars for local development.
   "vars": {
     "BASE_URL": "https://weekly-leaderboard.example.workers.dev",
@@ -210,7 +210,7 @@ Secrets never go in `wrangler.jsonc` or git:
 ```bash
 npx wrangler secret put STRAVA_CLIENT_SECRET
 npx wrangler secret put STRAVA_WEBHOOK_VERIFY_TOKEN   # openssl rand -hex 16
-npx wrangler secret put INVITE_CODE
+npx wrangler secret put INVITE_CODE                 # optional: the first room's code
 npx wrangler secret put VAPID_PRIVATE_KEY           # optional, for push: npm run vapid
 ```
 
@@ -228,7 +228,7 @@ For local development, copy `.dev.vars.example` to `.dev.vars` (gitignored) and 
 | `STRAVA_CLIENT_SECRET` | `.env` | **secret** |
 | `STRAVA_WEBHOOK_VERIFY_TOKEN` | `.env` | **secret** |
 | `STRAVA_SUBSCRIPTION_ID` | `.env` | `vars` |
-| `INVITE_CODE` | `.env` | **secret** |
+| `INVITE_CODE` | `.env` | **secret**, optional: the first room's code. More rooms: `npm run room -- create "Name"` |
 | `LEADERBOARD_TZ` | `.env` | `vars` |
 | `DB_PATH` | `.env` | Gone (the `DB` binding) |
 | `RECONCILE_HOURS` | `.env` (timer interval) | `vars`: the catch-up re-syncs athletes not synced for this long. How often it *runs* is the second cron. |
@@ -591,7 +591,7 @@ If strict ordering ever matters, put events on a **Cloudflare Queue** (with a ba
    ```bash
    npx wrangler secret put STRAVA_CLIENT_SECRET
    npx wrangler secret put STRAVA_WEBHOOK_VERIFY_TOKEN
-   npx wrangler secret put INVITE_CODE
+   npx wrangler secret put INVITE_CODE         # optional: the first room's code (or use npm run room later)
    npx wrangler secret put VAPID_PRIVATE_KEY   # optional: push notifications, from `npm run vapid`
    ```
 7. **Set the vars** in `wrangler.jsonc`: `BASE_URL` (your workers.dev URL, no trailing slash), `STRAVA_CLIENT_ID`, `LEADERBOARD_TZ`, and `VAPID_PUBLIC_KEY` if you set up push.
@@ -629,6 +629,8 @@ If you used the webhook with the Ubuntu setup before, delete that subscription f
 ### 7.5 Test, then invite
 
 The same as [Deployment](07-deployment.md) steps 9 to 12: sign in yourself from the Home Screen app, record a short walk, then raise athlete capacity to 10, email Strava, and invite friends.
+
+To make more rooms: `npm run room -- create "Name"` prints the new room's code (see [Deployment](07-deployment.md) step 8). Strava's athlete limit is for the whole app, across all rooms.
 
 ### 7.6 Updating later
 

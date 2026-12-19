@@ -28,8 +28,12 @@ flowchart LR
 | `POST` | `/auth/start` | none | Begin Strava sign-in, returns the authorize URL |
 | `GET` | `/auth/callback` | none | Strava redirects here. Returns HTML. |
 | `GET` | `/auth/status` | `pl` cookie | The app polls this to collect its session |
-| `GET` | `/api/me` | session | Current user's profile |
-| `POST` | `/api/me` | session | Set nickname and sharing |
+| `GET` | `/api/me` | session | Current user's profile, current room and rooms |
+| `POST` | `/api/me` | session | Set nickname and sharing in the current room |
+| `POST` | `/api/rooms/select` | session | Open another of your rooms on this device |
+| `POST` | `/api/rooms/join` | session | Join a room with its code |
+| `POST` | `/api/rooms/rename` | session | Rename the current room (anyone in it) |
+| `POST` | `/api/rooms/leave` | session | Leave a room (not your last one) |
 | `GET` | `/api/leaderboard` | session | This week's board |
 | `POST` | `/api/sync` | session | Manual refresh (once a minute) |
 | `GET` | `/api/target` | session | The group target and any pending proposal |
@@ -68,19 +72,19 @@ flowchart LR
 Request (`Content-Type: application/json`):
 
 ```json
-{ "inviteCode": "blue-otter-42" }
+{ "inviteCode": "k7mqtz" }
 ```
 
-`inviteCode` is optional. Leave it out for a returning user. Matching is case-insensitive.
+`inviteCode` is the **room code** (the field kept its old name). It's optional for a returning user: without one they open the room they joined last. With one, they join that room too (if they aren't in it). Matching is case-insensitive.
 
 | Status | Body | When |
 |--------|------|------|
 | 200 | `{ "url": "https://www.strava.com/oauth/authorize?client_id=…&redirect_uri=…%2Fauth%2Fcallback&response_type=code&approval_prompt=auto&scope=activity%3Aread&state=…" }` plus `Set-Cookie: pl=…` | OK |
-| 403 | `{ "error": "That invite code isn't right." }` | Wrong code |
+| 403 | `{ "error": "That room code isn't right." }` | Wrong code |
 | 415 | `{ "error": "Expected JSON" }` | Not JSON |
-| 429 | `{ "error": "Too many wrong invite codes. Try again in an hour." }` | 20 wrong codes in the last hour |
+| 429 | `{ "error": "Too many wrong room codes. Try again in an hour." }` | 20 wrong codes in the last hour |
 
-Steps: create `state` and `claim` (random 32 bytes each, base64url). Store `sha256(state)`, `sha256(claim)`, `invited` and `created_at` in `pending_logins`. Set the `pl` cookie to `claim`.
+Steps: create `state` and `claim` (random 32 bytes each, base64url). Store `sha256(state)`, `sha256(claim)`, `invited`, the room's id and `created_at` in `pending_logins`. Set the `pl` cookie to `claim`.
 
 ### `GET /auth/callback`
 
@@ -96,7 +100,7 @@ Returns **HTML** (a small page using `/styles.css`) or a redirect:
 | Pending login already completed | 200 page "You're connected" |
 | `scope` lacks `activity:read` and `activity:read_all` | 400 page "Activity access needed" |
 | Token exchange fails | 502 page "Strava didn't respond" |
-| New athlete and `invited = 0` | Revoke the token, then 403 page "Invite code needed" |
+| New athlete and `invited = 0` | Revoke the token, then 403 page "Room code needed" |
 | OK, and the `pl` cookie matches | Save tokens, sync the week, start a session, `303 Location: /` |
 | OK, no matching `pl` cookie | Save tokens, sync the week, mark pending as done, 200 page "You're connected, switch back to the app" |
 
@@ -125,10 +129,27 @@ All need a valid `sid`. Without one: `401 { "error": "Not signed in" }`.
 {
   "nickname": "Sam K.",
   "shareOptIn": true,
+  "shareActivities": false,
   "onboarded": true,
-  "lastSyncAt": "2026-12-16T07:12:03.000Z"
+  "lastSyncAt": "2026-12-16T07:12:03.000Z",
+  "room": { "id": 1, "name": "Weekend crew", "code": "k7mqtz" },
+  "rooms": [
+    { "id": 1, "name": "Weekend crew", "current": true },
+    { "id": 2, "name": "Work crew", "current": false }
+  ]
 }
 ```
+
+`nickname`, the sharing choices and `onboarded` are for the current room: each room has its own. The current room is kept per device (in the session); without one, it's the room you joined last. `room` is `null` (and `rooms` empty) if you're in no room. Then every room-scoped route answers `409 { "error": "Join a room first.", "code": "no-room" }` and the app opens the Rooms screen.
+
+### Rooms
+
+- `POST /api/rooms/select` `{ "id": 2 }`: opens that room on this device. `404` if you're not in it.
+- `POST /api/rooms/join` `{ "code": "k7mqtz" }`: joins the room (your Strava name to start, not onboarded, not sharing) and opens it. Joining a room you're in just opens it. Wrong codes count toward the same lockout as `/auth/start` (`403`, then `429`).
+- `POST /api/rooms/rename` `{ "name": "No sweat no life" }`: renames the current room. Anyone who has picked their name in the room can (`403` before that). Trimmed, spaces collapsed, cut to 40 characters; empty gives `400`.
+- `POST /api/rooms/leave` `{ "id": 2 }`: removes you from the room, with your votes, results and winners rows there. `409` if it's your only room (use Disconnect instead).
+
+Each returns the same shape as `GET /api/me`. Rooms are created only by the owner, with `npm run room` (see [Deployment](07-deployment.md)).
 
 ### `POST /api/me`
 
@@ -138,7 +159,7 @@ All need a valid `sid`. Without one: `401 { "error": "Not signed in" }`.
 
 - `nickname` is trimmed, inner whitespace is collapsed, and it must be 1 to 24 characters. Otherwise `400 { "error": "Pick a name between 1 and 24 characters." }`
 - `shareOptIn` must be exactly `true` to opt in. Anything else means not sharing.
-- Sets `onboarded = 1`. Returns the same shape as `GET /api/me`.
+- Saved for the current room only, and sets `onboarded = 1` there. The nickname also becomes your default name for rooms you join later. Returns the same shape as `GET /api/me`.
 
 ### `GET /api/leaderboard?sport=all`
 
@@ -307,7 +328,9 @@ Body `{}`. Runs a full sync of this week for the caller.
 ```
 
 - Everyone who has finished onboarding, plus you. No totals.
-- `inviteCode`: the room code (the `INVITE_CODE` secret), so members can bring in a friend. Only signed-in members get it.
+- `room` (`{ id, name }`) and `inviteCode`: the current room and its code, so members can bring in a friend. Only members of the room get it.
+- `renamedBy`: `{ nickname, isYou, at }` for whoever last renamed the room in the app, or `null` (never renamed there, or they've left).
+- Everything here (and on the board, target, Winners and activities routes) is for the current room only. A key from another room gives `404`.
 - `streak` is your own, or someone else's only if you both share; otherwise `null`.
 - Sorted: you, then people sharing, then the rest, each by name.
 - `sharingActivities` (top level): you share your activities. `sharesActivities` (each member): they share theirs. Only sent as `true` to a viewer who shares totals, so people who don't share can't see who does.

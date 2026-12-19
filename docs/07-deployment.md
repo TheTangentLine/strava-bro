@@ -46,7 +46,7 @@ cp .env.example .env && chmod 600 .env
 | `STRAVA_CLIENT_SECRET` | yes | `abc…` | Keep private |
 | `STRAVA_WEBHOOK_VERIFY_TOKEN` | yes | output of `openssl rand -hex 16` | Any random string |
 | `STRAVA_SUBSCRIPTION_ID` | after step 7 | `120475` | Ignores events for any other subscription |
-| `INVITE_CODE` | yes | `blue-otter-42` | Friends type it the first time. Make it hard to guess. |
+| `INVITE_CODE` | no | `blue-otter-42` | The first room's code, set on first use. Other rooms get theirs from `npm run room`. Make it hard to guess. |
 | `LEADERBOARD_TZ` | no | `Australia/Brisbane` | Weeks run Monday to Monday in this zone |
 | `DB_PATH` | no | `./data/leaderboard.db` | SQLite file |
 | `RECONCILE_HOURS` | no | `6` | Catch-up sync interval |
@@ -171,10 +171,22 @@ If your public URL ever changes, delete the old subscription and create a new on
 
 ## 8. Invite your friends
 
+Rooms are made by you, the owner, from the project folder (the Workers version):
+
+```bash
+npm run room -- create "Run club"             # prints a new random code, starts at 20 Sweat
+npm run room -- create "Run club" --code rc7  # or pick the code
+npm run room -- list                          # every room: id, code, members, target
+npm run room -- rename 1 "Weekend crew"       # by id or code
+npm run room -- code 1 new-code               # change a code; the old one stops working
+```
+
+Add `--local` to use the `wrangler dev` database. The first room also takes `INVITE_CODE`, if set, the first time someone signs in.
+
 Send each friend:
 
 1. The URL
-2. The invite code
+2. Their room's code (also on the People screen, for anyone in the room)
 3. These steps: "Open it in Safari → Share → Add to Home Screen → open it **from the Home Screen** → enter the code → Connect with Strava → choose your name and tick sharing."
 
 ## 9. Backups

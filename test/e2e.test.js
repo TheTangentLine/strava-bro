@@ -161,7 +161,7 @@ test('3. /auth/start with a wrong invite code', async () => {
   const jar = new Jar();
   const r = await req(jar, 'POST', '/auth/start', { json: { inviteCode: 'wrong' } });
   assert.equal(r.status, 403);
-  assert.equal(r.data.error, "That invite code isn't right.");
+  assert.equal(r.data.error, "That room code isn't right.");
   assert.equal(jar.has('pl'), false);
 });
 
@@ -182,7 +182,7 @@ test('4. New athlete signs in without an invite code', async () => {
   const before = mock.calls.revokes.length;
   const { callback } = await signIn(401, { inviteCode: null });
   assert.equal(callback.status, 403);
-  assert.match(callback.text, /Invite code needed/);
+  assert.match(callback.text, /Room code needed/);
   assert.equal(mock.calls.revokes.length, before + 1);
   assert.equal(mock.calls.revokes.at(-1).athleteId, 401);
   assert.equal(athleteRow(401), undefined);
@@ -197,7 +197,11 @@ test('5. Sign-in with the same cookie jar', async () => {
   assert.equal(jar.has('pl'), false);
   const me = await req(jar, 'GET', '/api/me');
   assert.equal(me.status, 200);
-  assert.deepEqual(me.data, { nickname: 'Sam K.', shareOptIn: false, shareActivities: false, onboarded: false, lastSyncAt: me.data.lastSyncAt });
+  assert.deepEqual(me.data, {
+    nickname: 'Sam K.', shareOptIn: false, shareActivities: false, onboarded: false, lastSyncAt: me.data.lastSyncAt,
+    room: { id: 1, name: 'Our room', code: 'blue-otter-42' }, // INVITE_CODE's room
+    rooms: [{ id: 1, name: 'Our room', current: true }],
+  });
   assert.ok(me.data.lastSyncAt);
 });
 

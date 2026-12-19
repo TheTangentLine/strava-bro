@@ -121,6 +121,12 @@ async function api(path, { method = 'GET', body, handle401 = false } = {}) {
     renderJoin();
     throw Object.assign(new Error('Signed out'), { status: 401, handled: true });
   }
+  if (res.status === 409 && data?.code === 'no-room') {
+    if (state.me) state.me = { ...state.me, room: null, rooms: [] };
+    state.board = null;
+    renderRooms();
+    throw Object.assign(new Error(data.error), { status: 409, handled: true });
+  }
   if (!res.ok) {
     throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), { status: res.status, data });
   }
@@ -158,9 +164,16 @@ async function boot() {
     return renderError(err);
   }
   store.remove('connectingAt');
+  enterRoom(me);
+}
+
+/** Shows the current room: the Rooms screen if there is none, its welcome if new here, else its board. */
+function enterRoom(me) {
   state.me = me;
-  if (!me.onboarded) return renderOnboard();
   state.board = null;
+  boardRequest++; // drop a board still loading for the room we left
+  if (!me.room) return renderRooms();
+  if (!me.onboarded) return renderOnboard();
   renderBoard();
   loadBoard();
 }
@@ -218,7 +231,7 @@ function renderJoin(message = '') {
       h('p', { class: 'muted' }, "This week's running and walking distance and time, with your friends. Resets every Monday.")),
     hint,
     h('form', { class: 'card stack', onsubmit: onSubmit },
-      h('label', { for: 'invite' }, 'Invite code ', h('span', { class: 'muted small' }, '(only needed the first time)')),
+      h('label', { for: 'invite' }, 'Room code ', h('span', { class: 'muted small' }, '(only needed the first time)')),
       input,
       error,
       button),
@@ -299,7 +312,11 @@ function renderOnboard() {
   }
 
   show('onboard', h('main', { class: 'screen' },
-    h('header', { class: 'hero' }, h('h1', null, "You're in"), h('p', { class: 'muted' }, 'Two quick choices.')),
+    h('header', { class: 'hero' },
+      h('h1', null, state.me?.room ? `Welcome to ${state.me.room.name}` : "You're in"),
+      h('p', { class: 'muted' }, (state.me?.rooms?.length ?? 0) > 1
+        ? 'Two quick choices for this room. Your other rooms keep their own.'
+        : 'Two quick choices.')),
     h('form', { class: 'card stack', onsubmit: onSubmit },
       h('label', { for: 'nickname' }, 'Name on the leaderboard'),
       name,
@@ -356,6 +373,9 @@ function renderBoard() {
   const b = state.board;
   const header = h('header', { class: 'board-header' },
     h('div', { class: 'title' },
+      state.me?.room && h('button', {
+        class: 'room-switch', type: 'button', 'aria-label': `Room: ${state.me.room.name}. Switch or join rooms`, onclick: renderRooms,
+      }, h('span', { class: 'room-switch-name' }, state.me.room.name), h('span', { class: 'room-switch-mark', 'aria-hidden': 'true' }, '\u25BE')),
       h('h1', null, 'This week'),
       b && h('span', { class: 'muted' }, weekRangeLabel(b.week))),
     h('div', { class: 'actions' },
@@ -482,11 +502,13 @@ const joinNames = (names) => (names.length <= 1 ? names.join('')
   : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /** The "Last week" card: on the board from Monday until Wednesday, or until you hide it. */
+const recapKey = () => `recap-hidden-${state.me?.room?.id ?? 0}`;
+
 function recapCard(b) {
   const r = b.recap;
-  if (!r || (!r.winners.length && !r.you) || store.get('recap-hidden') === r.week.start) return null;
+  if (!r || (!r.winners.length && !r.you) || store.get(recapKey()) === r.week.start) return null;
   const hide = () => {
-    store.set('recap-hidden', r.week.start);
+    store.set(recapKey(), r.week.start);
     renderBoard();
   };
   const youWon = r.winners.some((w) => w.isYou);
@@ -1202,16 +1224,17 @@ async function renderMembers() {
   };
   const shareInvite = () => navigator.share?.({
     title: 'Weekly Leaderboard',
-    text: `Join our weekly leaderboard. Add it to your Home Screen, open it from there, and use the room code ${data.inviteCode}.`,
+    text: `Join ${data.room?.name ?? 'our room'} on the weekly leaderboard. Add it to your Home Screen, open it from there, and use the room code ${data.inviteCode}.`,
     url: location.origin,
   }).catch(() => {});
   list.replaceWith(
+    data.room ? roomNameCard(data) : '',
     data.inviteCode && h('section', { class: 'card stack room-code' },
       h('span', { class: 'eyebrow' }, 'Room code'),
       h('div', { class: 'room-code-row' },
         h('code', { class: 'room-code-value' }, data.inviteCode),
         h('button', { class: 'button secondary small-button', type: 'button', onclick: (e) => copyCode(e.currentTarget) }, 'Copy')),
-      h('p', { class: 'muted small' }, 'Friends need this the first time they sign in. Only share it with people you want in the group.'),
+      h('p', { class: 'muted small' }, 'Friends use this to join: when they first sign in, or from Rooms if they already use the app. Only share it with people you want in this room.'),
       'share' in navigator && h('button', { class: 'button', type: 'button', onclick: shareInvite }, 'Invite a friend')),
     h('section', { class: 'card' },
       h('p', { class: 'muted small members-count' },
@@ -1242,6 +1265,59 @@ async function renderMembers() {
       "Everyone here can see this list of names. Only people who share appear on the leaderboard, and they only see each other's weekly totals. "
       + 'Tap a name with \u203a to see their runs and walks this week. That works only between people who both turned on \u201cShow my activities\u201d.'
       + (data.sharing ? '' : " You're not sharing, so you don't see anyone's totals.")));
+}
+
+/** The room's name on the People screen, with Rename: anyone in the room can change it. */
+function roomNameCard(data) {
+  const card = h('section', { class: 'card stack room-name-card' });
+  const by = data.renamedBy && `Renamed by ${data.renamedBy.isYou ? 'you' : data.renamedBy.nickname} on `
+    + new Date(data.renamedBy.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+
+  function showName() {
+    card.replaceChildren(
+      h('span', { class: 'eyebrow' }, 'Room name'),
+      h('div', { class: 'room-code-row' },
+        h('h2', { class: 'room-name' }, data.room.name),
+        h('button', { class: 'button secondary small-button', type: 'button', onclick: showForm }, 'Rename')),
+      by ? h('p', { class: 'muted small' }, by) : '');
+  }
+
+  function showForm() {
+    const input = h('input', {
+      id: 'room-name', type: 'text', maxlength: '40', required: true, value: data.room.name,
+      autocomplete: 'off', enterkeyhint: 'done',
+    });
+    const error = h('p', { class: 'error', role: 'alert' });
+    const save = h('button', { class: 'button small-button', type: 'submit' }, 'Save');
+    async function onSubmit(e) {
+      e.preventDefault();
+      save.disabled = true;
+      error.textContent = '';
+      try {
+        state.me = await api('/api/rooms/rename', { method: 'POST', body: { name: input.value } });
+        state.board = null;
+        toast('Room renamed.');
+        renderMembers();
+      } catch (err) {
+        if (err.handled) return;
+        error.textContent = isNetworkError(err) ? "You're offline. Try again in a moment." : err.message;
+        save.disabled = false;
+      }
+    }
+    card.replaceChildren(h('form', { class: 'stack', onsubmit: onSubmit },
+      h('label', { for: 'room-name' }, 'Room name'),
+      input,
+      h('p', { class: 'muted small' }, 'Everyone in this room sees the new name. Anyone here can change it.'),
+      error,
+      h('div', { class: 'button-row' },
+        h('button', { class: 'button secondary small-button', type: 'button', onclick: showName }, 'Cancel'),
+        save)));
+    input.focus();
+    input.select();
+  }
+
+  showName();
+  return card;
 }
 
 /** One person's runs and walks this week, from the People screen. Stats only, no titles. */
@@ -1282,6 +1358,79 @@ function footer(b) {
   return h('footer', { class: 'footer' },
     h('p', { class: 'muted small' }, `Resets Monday 12:00 am · Updated ${timeAgo(b.lastSyncAt)}`),
     h('img', { class: 'powered', src: '/brand/api_logo_pwrdBy_strava_horiz_white.svg', alt: 'Powered by Strava', width: '183', height: '19' }));
+}
+
+// ---------- Rooms ----------
+
+/** Your rooms: switch between them, join another with its code, or leave one. */
+function renderRooms() {
+  const me = state.me;
+  const rooms = me?.rooms ?? [];
+  const back = me?.room ? () => { renderBoard(); if (!state.board) loadBoard(); } : null;
+
+  const input = h('input', {
+    id: 'room-code', type: 'text', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off',
+    spellcheck: 'false', enterkeyhint: 'go', required: true, placeholder: 'k7mqtz',
+  });
+  const error = h('p', { class: 'error', role: 'alert' });
+  const joinButton = h('button', { class: 'button', type: 'submit' }, 'Join');
+
+  async function roomCall(path, body, onError) {
+    try {
+      enterRoom(await api(path, { method: 'POST', body }));
+      return true;
+    } catch (err) {
+      if (err.handled) return false;
+      onError(isNetworkError(err) ? "You're offline. Try again in a moment." : err.message);
+      return false;
+    }
+  }
+
+  async function onJoin(e) {
+    e.preventDefault();
+    joinButton.disabled = true;
+    error.textContent = '';
+    // Joining a room you're already in just switches to it.
+    if (!await roomCall('/api/rooms/join', { code: input.value.trim() }, (m) => { error.textContent = m; })) joinButton.disabled = false;
+  }
+
+  async function leave() {
+    const ok = confirm(`Leave ${me.room.name}?\n\n`
+      + "You'll disappear from its board, People and Winners, and your votes there are removed. "
+      + 'You can join again later with its room code.');
+    if (ok) await roomCall('/api/rooms/leave', { id: me.room.id }, toast);
+  }
+
+  const list = rooms.length > 0 && h('section', { class: 'card' },
+    h('p', { class: 'muted small members-count' }, rooms.length === 1 ? 'Your room' : `Your ${rooms.length} rooms`),
+    h('ul', { class: 'members-list' }, rooms.map((r) => h('li', null, h('button', {
+      class: `member member-button room-row${r.current ? ' you' : ''}`,
+      type: 'button',
+      'aria-current': r.current ? 'true' : undefined,
+      onclick: () => (r.current ? back?.() : roomCall('/api/rooms/select', { id: r.id }, toast)),
+    },
+    h('span', { class: 'avatar', vars: { '--hue': String(hueFromKey(`${r.id}:${r.name}`)) }, 'aria-hidden': 'true' }, initials(r.name)),
+    h('span', { class: 'member-text' },
+      h('span', { class: 'member-name' }, r.name),
+      h('span', { class: 'muted small' }, r.current ? 'Open now' : 'Tap to switch')),
+    r.current ? h('span', { class: 'member-badge on' }, '\u2713') : h('span', { class: 'member-chevron', 'aria-hidden': 'true' }, '\u203a'))))));
+
+  show('rooms', h('main', { class: 'screen settings rooms' },
+    h('header', { class: 'board-header' },
+      back ? h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Back', onclick: back }, '\u2039') : h('span', { class: 'icon-spacer' }),
+      h('h1', null, 'Rooms'),
+      h('span', { class: 'icon-spacer' })),
+    list || '',
+    !me?.room ? h('p', { class: 'card muted' }, "You're not in a room right now. Ask a friend for their room code to join one.") : '',
+    h('form', { class: 'card stack', onsubmit: onJoin },
+      h('label', { for: 'room-code' }, rooms.length ? 'Join another room' : 'Join a room'),
+      input,
+      h('p', { class: 'muted small' }, 'Ask someone in that room for its code (People screen). Each room has its own board, target and winners. You pick your name and what you share in each one.'),
+      error,
+      joinButton),
+    rooms.length > 1 && me?.room ? h('section', { class: 'card stack' },
+      h('button', { class: 'button danger', type: 'button', onclick: leave }, `Leave ${me.room.name}`),
+      h('p', { class: 'muted small' }, 'Your other rooms stay as they are.')) : ''));
 }
 
 // ---------- 5. Settings ----------
@@ -1355,6 +1504,7 @@ function renderSettings() {
       h('h1', null, 'Settings'),
       h('span', { class: 'icon-spacer' })),
     h('form', { class: 'card stack', onsubmit: onSubmit },
+      state.me?.room && h('span', { class: 'eyebrow' }, (state.me.rooms?.length ?? 0) > 1 ? `In ${state.me.room.name}` : state.me.room.name),
       h('label', { for: 'nickname' }, 'Name on the leaderboard'),
       name,
       shareControl(share),
@@ -1363,6 +1513,7 @@ function renderSettings() {
         h('p', { class: 'muted small' },
           'Each run and walk this week: day, sport, distance, time, climb and Sweat, never titles. '
           + 'Only people who turn this on too can see them, from the People screen. Needs weekly totals on.')),
+      (state.me?.rooms?.length ?? 0) > 1 && h('p', { class: 'muted small' }, 'These choices are for this room only. Each of your rooms has its own.'),
       error,
       save),
     notificationsCard(),

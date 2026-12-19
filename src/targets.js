@@ -1,5 +1,6 @@
-// The group's weekly target: a number of Sweat per person (SWEAT.md, "30 Sweat"), which takes
-// effect once more than half of the people sharing on the board agree.
+// A room's weekly target: a number of Sweat per person (SWEAT.md, "20 Sweat"), which takes
+// effect once more than half of the people sharing in that room agree. Every function works on
+// one room; a room never sees or changes another's target.
 //
 // There is at most one active target and at most one pending proposal. Proposing again
 // replaces the pending proposal ("re-set"). The active target stays until a new one is
@@ -31,19 +32,21 @@ const CHANGED = 'That proposal has changed. Have another look.';
 const NOT_SHARING = 'Share your weekly totals to set or vote on the group target.';
 
 export function createTargets(db) {
-  /** Both target rows (active and pending) with the proposer's nickname, the sharing members, and votes. */
-  async function load() {
+  /** A room's target rows (active and pending) with the proposer's name, the sharing members, and votes. */
+  async function load(roomId) {
     const [rows, members] = await Promise.all([
-      db.all(`SELECT t.*, a.nickname AS proposer_name
-                FROM targets t LEFT JOIN athletes a ON a.id = t.proposed_by`),
-      db.all('SELECT id, nickname FROM athletes WHERE share_opt_in = 1 ORDER BY nickname COLLATE NOCASE'),
+      db.all(`SELECT t.*, m.nickname AS proposer_name
+                FROM targets t LEFT JOIN room_members m ON m.athlete_id = t.proposed_by AND m.room_id = t.room_id
+               WHERE t.room_id = ?`, roomId),
+      db.all(`SELECT athlete_id AS id, nickname FROM room_members
+               WHERE room_id = ? AND share_opt_in = 1 ORDER BY nickname COLLATE NOCASE`, roomId),
     ]);
     const pending = rows.find((r) => r.status === 'pending') ?? null;
     const votes = new Map(pending
       ? (await db.all('SELECT athlete_id, vote FROM target_votes WHERE target_id = ?', pending.id))
         .map((v) => [v.athlete_id, v.vote])
       : []);
-    return { active: rows.find((r) => r.status === 'active') ?? null, pending, members, votes };
+    return { roomId, active: rows.find((r) => r.status === 'active') ?? null, pending, members, votes };
   }
 
   const tally = ({ members, votes }) => ({
@@ -57,19 +60,19 @@ export function createTargets(db) {
    * enough have declined that it can't get there. Returns the resulting state.
    */
   async function resolve(s) {
-    const { pending, members } = s;
+    const { roomId, pending, members } = s;
     if (!pending || members.length === 0) return s;
     const { agrees, declines, needed } = tally(s);
     if (agrees >= needed) {
       const decidedAt = Date.now();
       const [, activated] = await db.batch([
         // Only if the proposal is still there: it may have just been replaced or withdrawn.
-        db.stmt(`DELETE FROM targets WHERE status = 'active'
-                  AND EXISTS (SELECT 1 FROM targets WHERE id = ? AND status = 'pending')`, pending.id),
+        db.stmt(`DELETE FROM targets WHERE status = 'active' AND room_id = ?
+                  AND EXISTS (SELECT 1 FROM targets WHERE id = ? AND status = 'pending')`, roomId, pending.id),
         db.stmt("UPDATE targets SET status = 'active', decided_at = ? WHERE id = ? AND status = 'pending'",
           decidedAt, pending.id),
       ]);
-      if (!activated.changes) return load(); // something changed under us: show what's there now
+      if (!activated.changes) return load(roomId); // something changed under us: show what's there now
       return { ...s, active: { ...pending, status: 'active', decided_at: decidedAt }, pending: null, votes: new Map() };
     }
     if (declines > members.length - needed) {
@@ -79,52 +82,52 @@ export function createTargets(db) {
     return s;
   }
 
-  async function requireSharing(athleteId) {
-    const row = await db.one('SELECT share_opt_in FROM athletes WHERE id = ?', athleteId);
+  async function requireSharing(athleteId, roomId) {
+    const row = await db.one('SELECT share_opt_in FROM room_members WHERE athlete_id = ? AND room_id = ?', athleteId, roomId);
     if (row?.share_opt_in !== 1) throw new TargetError(NOT_SHARING, 403);
   }
 
   /** Proposes { sweat }, replacing any pending proposal. The proposer agrees automatically. */
-  async function propose(athleteId, body) {
-    await requireSharing(athleteId);
+  async function propose(athleteId, roomId, body) {
+    await requireSharing(athleteId, roomId);
     const raw = body?.sweat;
     const sweat = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : NaN;
     if (!(sweat >= SWEAT_LIMITS.min && sweat <= SWEAT_LIMITS.max)) {
       throw new TargetError(`Pick a target ${SWEAT_LIMITS.label} Sweat.`, 400);
     }
-    const active = goalFromRow(await db.one("SELECT sweat_value FROM targets WHERE status = 'active'"));
+    const active = goalFromRow(await db.one("SELECT sweat_value FROM targets WHERE status = 'active' AND room_id = ?", roomId));
     if (active?.sweat === sweat) throw new TargetError("That's already the group's target.", 409);
     const now = Date.now();
     await db.batch([
-      db.stmt("DELETE FROM targets WHERE status = 'pending'"), // votes go with it (cascade)
-      db.stmt(`INSERT INTO targets (metric, value, sweat_value, proposed_by, status, created_at)
-               VALUES ('distance', ?, ?, ?, 'pending', ?)`, sweat, sweat, athleteId, now),
+      db.stmt("DELETE FROM targets WHERE status = 'pending' AND room_id = ?", roomId), // votes go with it (cascade)
+      db.stmt(`INSERT INTO targets (metric, value, sweat_value, proposed_by, status, created_at, room_id)
+               VALUES ('distance', ?, ?, ?, 'pending', ?, ?)`, sweat, sweat, athleteId, now, roomId),
       db.stmt(`INSERT INTO target_votes (target_id, athlete_id, vote, voted_at)
-               SELECT id, ?, 'agree', ? FROM targets WHERE status = 'pending'`, athleteId, now),
+               SELECT id, ?, 'agree', ? FROM targets WHERE status = 'pending' AND room_id = ?`, athleteId, now, roomId),
     ]);
   }
 
   /** Agrees to or declines the pending proposal `id`. You can change your vote while it's pending. */
-  async function vote(athleteId, { id, vote: choice }) {
-    await requireSharing(athleteId);
+  async function vote(athleteId, roomId, { id, vote: choice }) {
+    await requireSharing(athleteId, roomId);
     if (choice !== 'agree' && choice !== 'decline') throw new TargetError('Vote agree or decline.', 400);
     const targetId = Number(id);
     if (!Number.isSafeInteger(targetId)) throw new TargetError(CHANGED, 409);
     // The WHERE EXISTS makes a vote on a replaced or finished proposal a no-op (changes = 0).
     const { changes } = await db.run(
       `INSERT INTO target_votes (target_id, athlete_id, vote, voted_at)
-       SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM targets WHERE id = ? AND status = 'pending')
+       SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM targets WHERE id = ? AND status = 'pending' AND room_id = ?)
        ON CONFLICT(target_id, athlete_id) DO UPDATE SET vote = excluded.vote, voted_at = excluded.voted_at`,
-      targetId, athleteId, choice, Date.now(), targetId,
+      targetId, athleteId, choice, Date.now(), targetId, roomId,
     );
     if (!changes) throw new TargetError(CHANGED, 409);
     return { declined: choice === 'decline' };
   }
 
   /** The proposer (or anyone sharing, if the proposer has left) withdraws the pending proposal. */
-  async function withdraw(athleteId, { id }) {
-    await requireSharing(athleteId);
-    const pending = await db.one("SELECT id, proposed_by FROM targets WHERE status = 'pending'");
+  async function withdraw(athleteId, roomId, { id }) {
+    await requireSharing(athleteId, roomId);
+    const pending = await db.one("SELECT id, proposed_by FROM targets WHERE status = 'pending' AND room_id = ?", roomId);
     if (!pending || pending.id !== Number(id)) throw new TargetError(CHANGED, 409);
     if (pending.proposed_by !== null && pending.proposed_by !== athleteId) {
       throw new TargetError('Only the person who proposed it can withdraw it. You can decline it instead.', 403);
@@ -134,8 +137,8 @@ export function createTargets(db) {
   }
 
   /** What the viewer sees. Settles the proposal first. Pending details only for people who share. */
-  async function state(viewerId) {
-    const s = await resolve(await load());
+  async function state(viewerId, roomId) {
+    const s = await resolve(await load(roomId));
     const { active, pending, members, votes } = s;
     const sharing = members.some((m) => m.id === viewerId);
 

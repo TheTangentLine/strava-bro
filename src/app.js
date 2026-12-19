@@ -13,6 +13,7 @@ import { defaultNickname, cleanNickname } from './names.js';
 import { TargetError } from './targets.js';
 import { goalHit } from './goal.js';
 import { cleanSubscription } from './push.js';
+import { ensureBootstrapRoom, roomByCode, joinRoom, leaveRoom, renameRoom, currentMembership, roomsOf, ROOM_NAME_MAX } from './rooms.js';
 
 const SESSION_MAX_AGE_S = 180 * 24 * 60 * 60;
 const SESSION_TOUCH_MS = 60 * 60 * 1000; // update last_seen_at at most hourly: saves a D1 write per request
@@ -46,9 +47,10 @@ export function safeEqual(a, b) {
 }
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message);
     this.status = status;
+    this.code = code; // optional, for the client to act on (e.g. 'no-room')
   }
 }
 
@@ -110,24 +112,35 @@ export function createApp() {
   const putCookie = (c, name, value, maxAgeS) => setCookie(c, name, value, { ...cookieOpts(c), maxAge: maxAgeS });
   const dropCookie = (c, name) => deleteCookie(c, name, cookieOpts(c));
 
-  async function startSession(c, athleteId) {
+  /** Signs this device in. `roomId`: the room to show first (the one whose code they just used). */
+  async function startSession(c, athleteId, roomId = null) {
     const token = randomToken();
     const now = Date.now();
     await svc(c).db.run(
-      'INSERT INTO sessions (token_hash, athlete_id, created_at, last_seen_at) VALUES (?, ?, ?, ?)',
-      sha256(token), athleteId, now, now);
+      'INSERT INTO sessions (token_hash, athlete_id, created_at, last_seen_at, room_id) VALUES (?, ?, ?, ?, ?)',
+      sha256(token), athleteId, now, now, roomId);
     putCookie(c, 'sid', token, SESSION_MAX_AGE_S);
   }
 
-  async function profile(db, athleteId) {
-    const a = await db.one('SELECT nickname, share_opt_in, share_activities, onboarded, last_sync_at FROM athletes WHERE id = ?', athleteId);
+  /**
+   * You, in the room this device is looking at: your name and choices there, the room, and every
+   * room you're in. With no room (you left them all), room is null and onboarded is false.
+   */
+  async function profile(db, athleteId, sessionRoomId) {
+    const [a, m, rooms] = await Promise.all([
+      db.one('SELECT nickname, last_sync_at FROM athletes WHERE id = ?', athleteId),
+      currentMembership(db, athleteId, sessionRoomId),
+      roomsOf(db, athleteId),
+    ]);
     if (!a) throw new HttpError(401, 'Not signed in');
     return {
-      nickname: a.nickname,
-      shareOptIn: a.share_opt_in === 1,
-      shareActivities: a.share_activities === 1,
-      onboarded: a.onboarded === 1,
+      nickname: m?.nickname ?? a.nickname,
+      shareOptIn: m?.share_opt_in === 1,
+      shareActivities: m?.share_activities === 1,
+      onboarded: m?.onboarded === 1,
       lastSyncAt: a.last_sync_at ? new Date(a.last_sync_at).toISOString() : null,
+      room: m ? { id: m.roomId, name: m.roomName, code: m.roomCode } : null,
+      rooms: rooms.map((r) => ({ id: r.id, name: r.name, current: r.id === m?.roomId })),
     };
   }
 
@@ -159,8 +172,24 @@ export function createApp() {
     }
     c.set('athleteId', session.athlete_id);
     c.set('sessionHash', session.token_hash);
+    c.set('sessionRoomId', session.room_id);
     await next();
   });
+
+  /**
+   * The room this request is about: the session's room if the athlete is still in it, else the
+   * room they joined most recently (remembered for next time). 409 if they're in no room.
+   */
+  async function roomOf(c) {
+    const { db } = svc(c);
+    const m = await currentMembership(db, c.get('athleteId'), c.get('sessionRoomId'));
+    if (!m) throw new HttpError(409, 'Join a room first.', 'no-room');
+    if (m.roomId !== c.get('sessionRoomId')) {
+      await db.run('UPDATE sessions SET room_id = ? WHERE token_hash = ?', m.roomId, c.get('sessionHash'));
+      c.set('sessionRoomId', m.roomId);
+    }
+    return m;
+  }
 
   // Also checks the database, so a broken D1 binding shows up here.
   app.get('/healthz', async (c) => {
@@ -175,24 +204,26 @@ export function createApp() {
     const now = Date.now();
     const { n } = await db.one('SELECT COUNT(*) AS n FROM invite_failures WHERE at > ?', now - INVITE_WINDOW_MS);
     if (n >= LOCKOUT_MAX_FAILURES) {
-      return c.json({ error: 'Too many wrong invite codes. Try again in an hour.' }, 429);
+      return c.json({ error: 'Too many wrong room codes. Try again in an hour.' }, 429);
     }
 
+    // The room code (still sent as inviteCode). Optional for someone who's been here before.
     const raw = body(c).inviteCode;
     const code = typeof raw === 'string' ? raw.trim() : '';
-    let invited = 0;
+    let room = null;
     if (code) {
-      if (!safeEqual(code.toLowerCase(), config.inviteCode.toLowerCase())) {
+      await ensureBootstrapRoom(db, config);
+      room = await roomByCode(db, code);
+      if (!room) {
         await db.run('INSERT INTO invite_failures (at) VALUES (?)', now);
-        return c.json({ error: "That invite code isn't right." }, 403);
+        return c.json({ error: "That room code isn't right." }, 403);
       }
-      invited = 1;
     }
 
     const state = randomToken();
     const claim = randomToken();
-    await db.run('INSERT INTO pending_logins (state_hash, claim_hash, invited, created_at) VALUES (?, ?, ?, ?)',
-      sha256(state), sha256(claim), invited, now);
+    await db.run('INSERT INTO pending_logins (state_hash, claim_hash, invited, created_at, room_id) VALUES (?, ?, ?, ?, ?)',
+      sha256(state), sha256(claim), room ? 1 : 0, now, room?.id ?? null);
     putCookie(c, 'pl', claim, PENDING_TTL_MS / 1000);
     return c.json({ url: strava.authorizeUrl(state) });
   });
@@ -239,15 +270,15 @@ export function createApp() {
     }
 
     const isNew = !(await db.one('SELECT 1 AS ok FROM athletes WHERE id = ?', athleteId));
-    if (isNew && !pending.invited) {
+    if (isNew && !pending.room_id) {
       try {
         await strava.revokeToken(tokens.access_token);
       } catch (err) {
         log.error(`Revoke after missing invite code failed: ${err.message}`);
       }
       await db.run('DELETE FROM pending_logins WHERE state_hash = ?', stateHash);
-      return page(c, 403, 'Invite code needed',
-        'First time here? Go back to the app, enter the invite code your friend sent you, then connect again.');
+      return page(c, 403, 'Room code needed',
+        'First time here? Go back to the app, enter the room code your friend sent you, then connect again.');
     }
 
     // New sign-ins keep the nickname and sharing choice an athlete already set.
@@ -261,6 +292,8 @@ export function createApp() {
          refresh_lock_until = NULL`,
       athleteId, defaultNickname(athlete.firstname, athlete.lastname),
       tokens.access_token, tokens.refresh_token, expiresAt, Date.now());
+    // A room code adds them to that room (if they aren't in it already).
+    if (pending.room_id) await joinRoom(db, athleteId, pending.room_id);
     try {
       await sync.syncAthlete(athleteId);
     } catch (err) {
@@ -271,7 +304,7 @@ export function createApp() {
     if (claim && safeEqual(sha256(claim), pending.claim_hash)) {
       await db.run('DELETE FROM pending_logins WHERE state_hash = ?', stateHash);
       dropCookie(c, 'pl');
-      await startSession(c, athleteId);
+      await startSession(c, athleteId, pending.room_id);
       return c.redirect('/', 303);
     }
 
@@ -299,47 +332,64 @@ export function createApp() {
     const { changes } = await db.run('DELETE FROM pending_logins WHERE state_hash = ?', pending.state_hash);
     dropCookie(c, 'pl');
     if (!changes) return c.json({ status: 'expired' });
-    await startSession(c, pending.athlete_id);
+    await startSession(c, pending.athlete_id, pending.room_id);
     return c.json({ status: 'done' });
   });
 
   // ---------- App API ----------
 
-  app.get('/api/me', async (c) => c.json(await profile(svc(c).db, c.get('athleteId'))));
+  app.get('/api/me', async (c) => c.json(await profile(svc(c).db, c.get('athleteId'), c.get('sessionRoomId'))));
 
   app.post('/api/me', async (c) => {
     const { db } = svc(c);
     const nickname = cleanNickname(body(c).nickname);
     if (!nickname) return c.json({ error: 'Pick a name between 1 and 24 characters.' }, 400);
+    const { roomId } = await roomOf(c);
     // shareActivities is optional (onboarding doesn't send it): left as it is when missing.
     const shareActivities = typeof body(c).shareActivities === 'boolean' ? (body(c).shareActivities ? 1 : 0) : null;
-    await db.run(`UPDATE athletes SET nickname = ?, share_opt_in = ?, onboarded = 1,
-                    share_activities = COALESCE(?, share_activities) WHERE id = ?`,
-      nickname, body(c).shareOptIn === true ? 1 : 0, shareActivities, c.get('athleteId'));
-    return c.json(await profile(db, c.get('athleteId')));
+    await db.batch([
+      // Your name and choices in this room only.
+      db.stmt(`UPDATE room_members SET nickname = ?, share_opt_in = ?, onboarded = 1,
+                 share_activities = COALESCE(?, share_activities) WHERE room_id = ? AND athlete_id = ?`,
+        nickname, body(c).shareOptIn === true ? 1 : 0, shareActivities, roomId, c.get('athleteId')),
+      // The name the next room you join starts you with.
+      db.stmt('UPDATE athletes SET nickname = ? WHERE id = ?', nickname, c.get('athleteId')),
+    ]);
+    return c.json(await profile(db, c.get('athleteId'), roomId));
   });
 
   app.get('/api/history', async (c) => {
     const { db, weekly } = svc(c);
-    const me = await db.one('SELECT share_opt_in AS sharing FROM athletes WHERE id = ?', c.get('athleteId'));
-    if (!me) return c.json({ error: 'Not signed in' }, 401);
-    return c.json(await weekly.historyFor(c.get('athleteId'), me.sharing === 1));
+    const m = await roomOf(c);
+    return c.json(await weekly.historyFor(c.get('athleteId'), m.roomId, m.share_opt_in === 1));
   });
 
   app.get('/api/members', async (c) => {
-    const { db, config } = svc(c);
-    const result = await listMembers(db, c.get('athleteId'));
+    const { db } = svc(c);
+    const m = await roomOf(c);
+    const result = await listMembers(db, c.get('athleteId'), m.roomId);
     if (!result) return c.json({ error: 'Not signed in' }, 401);
-    // Members can see the invite code, to bring in a friend.
-    return c.json({ ...result, inviteCode: config.inviteCode });
+    // Members can see the room's code, to bring in a friend, and who last renamed the room
+    // (by their name here, only while they're still in it).
+    const renamed = await db.one(
+      `SELECT rm.athlete_id AS id, rm.nickname, r.renamed_at AS at FROM rooms r
+         JOIN room_members rm ON rm.room_id = r.id AND rm.athlete_id = r.renamed_by AND rm.onboarded = 1
+        WHERE r.id = ?`, m.roomId);
+    return c.json({
+      ...result,
+      room: { id: m.roomId, name: m.roomName },
+      inviteCode: m.roomCode,
+      renamedBy: renamed ? { nickname: renamed.nickname, isYou: renamed.id === c.get('athleteId'), at: new Date(renamed.at).toISOString() } : null,
+    });
   });
 
   // Someone's activities this week, for the People screen. Only between two people who both
   // share their activities (a separate opt-in). Stats only: never titles.
   app.get('/api/members/:key/activities', async (c) => {
     const { db, config } = svc(c);
+    const { roomId } = await roomOf(c);
     const result = await memberActivities(db, {
-      viewerId: c.get('athleteId'), key: c.req.param('key'), week: currentWeek(config.timeZone), timeZone: config.timeZone,
+      viewerId: c.get('athleteId'), roomId, key: c.req.param('key'), week: currentWeek(config.timeZone), timeZone: config.timeZone,
     });
     if (result.error) return c.json({ error: result.error }, result.status);
     return c.json(result);
@@ -348,14 +398,16 @@ export function createApp() {
   app.get('/api/leaderboard', async (c) => {
     const { db, config, targets, weekly } = svc(c);
     const viewerId = c.get('athleteId');
+    const m = await roomOf(c);
     const week = currentWeek(config.timeZone);
-    const opts = { week, viewerId, timeZone: config.timeZone };
+    const opts = { week, viewerId, roomId: m.roomId, timeZone: config.timeZone };
     const [board, target] = await Promise.all([
       buildLeaderboard(db, { ...opts, sport: c.req.query('sport') }),
-      targets.state(viewerId),
+      targets.state(viewerId, m.roomId),
     ]);
     if (!board) return c.json({ error: 'Not signed in' }, 401);
-    const recap = await weekly.recapFor(viewerId, board.sharing);
+    board.room = { id: m.roomId, name: m.roomName };
+    const recap = await weekly.recapFor(viewerId, m.roomId, board.sharing);
     if (target.active) {
       // Progress always counts runs and walks together, whatever sport filter is on. The run and
       // walk km are shown beside the Sweat as raw stats.
@@ -413,15 +465,16 @@ export function createApp() {
   const targetAction = (name) => async (c) => {
     const { targets } = svc(c);
     try {
-      const result = (await targets[name](c.get('athleteId'), body(c))) ?? {};
-      return c.json({ ...result, ...(await targets.state(c.get('athleteId'))) });
+      const { roomId } = await roomOf(c);
+      const result = (await targets[name](c.get('athleteId'), roomId, body(c))) ?? {};
+      return c.json({ ...result, ...(await targets.state(c.get('athleteId'), roomId)) });
     } catch (err) {
       if (err instanceof TargetError) return c.json({ error: err.message }, err.status);
       throw err;
     }
   };
 
-  app.get('/api/target', async (c) => c.json(await svc(c).targets.state(c.get('athleteId'))));
+  app.get('/api/target', async (c) => c.json(await svc(c).targets.state(c.get('athleteId'), (await roomOf(c)).roomId)));
   app.post('/api/target', targetAction('propose'));
   app.post('/api/target/vote', targetAction('vote'));
   app.post('/api/target/withdraw', targetAction('withdraw'));
@@ -444,6 +497,59 @@ export function createApp() {
       }
       throw err;
     }
+  });
+
+  // ---------- Rooms ----------
+  // Rooms are created by the owner (npm run room -- create "Name"). Members join with a room
+  // code, switch between their rooms (per device), and can leave any room but their last.
+
+  app.post('/api/rooms/select', async (c) => {
+    const { db } = svc(c);
+    const id = Number(body(c).id);
+    const member = Number.isSafeInteger(id)
+      && await db.one('SELECT 1 AS ok FROM room_members WHERE room_id = ? AND athlete_id = ?', id, c.get('athleteId'));
+    if (!member) return c.json({ error: "You're not in that room." }, 404);
+    await db.run('UPDATE sessions SET room_id = ? WHERE token_hash = ?', id, c.get('sessionHash'));
+    return c.json(await profile(db, c.get('athleteId'), id));
+  });
+
+  app.post('/api/rooms/join', async (c) => {
+    const { db, config } = svc(c);
+    const now = Date.now();
+    const { n } = await db.one('SELECT COUNT(*) AS n FROM invite_failures WHERE at > ?', now - INVITE_WINDOW_MS);
+    if (n >= LOCKOUT_MAX_FAILURES) return c.json({ error: 'Too many wrong room codes. Try again in an hour.' }, 429);
+    await ensureBootstrapRoom(db, config);
+    const room = await roomByCode(db, body(c).code);
+    if (!room) {
+      await db.run('INSERT INTO invite_failures (at) VALUES (?)', now);
+      return c.json({ error: "That room code isn't right." }, 403);
+    }
+    await joinRoom(db, c.get('athleteId'), room.id);
+    await db.run('UPDATE sessions SET room_id = ? WHERE token_hash = ?', room.id, c.get('sessionHash'));
+    return c.json(await profile(db, c.get('athleteId'), room.id));
+  });
+
+  // Anyone in the room (who has picked a name there) can rename it, like a group chat.
+  app.post('/api/rooms/rename', async (c) => {
+    const { db } = svc(c);
+    const m = await roomOf(c);
+    if (m.onboarded !== 1) return c.json({ error: 'Pick your name in this room first.' }, 403);
+    const name = await renameRoom(db, m.roomId, c.get('athleteId'), body(c).name);
+    if (!name) return c.json({ error: `Pick a room name between 1 and ${ROOM_NAME_MAX} characters.` }, 400);
+    return c.json(await profile(db, c.get('athleteId'), m.roomId));
+  });
+
+  app.post('/api/rooms/leave', async (c) => {
+    const { db } = svc(c);
+    const athleteId = c.get('athleteId');
+    const id = Number(body(c).id);
+    const rooms = await roomsOf(db, athleteId);
+    if (!rooms.some((r) => r.id === id)) return c.json({ error: "You're not in that room." }, 404);
+    if (rooms.length === 1) {
+      return c.json({ error: "This is your only room. To leave the app, use Disconnect in Settings." }, 409);
+    }
+    await leaveRoom(db, athleteId, id);
+    return c.json(await profile(db, athleteId, c.get('sessionRoomId') === id ? null : c.get('sessionRoomId')));
   });
 
   app.post('/api/logout', async (c) => {
@@ -510,8 +616,9 @@ export function createApp() {
     const message = status === 413 ? 'Request too large'
       : status === 400 ? 'Bad request'
       : status === 401 ? 'Not signed in'
+      : status === 409 && err instanceof HttpError ? err.message // e.g. "Join a room first."
       : 'Something went wrong';
-    return c.json({ error: message }, status);
+    return c.json(err instanceof HttpError && err.code ? { error: message, code: err.code } : { error: message }, status);
   });
 
   return app;

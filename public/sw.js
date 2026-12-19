@@ -1,6 +1,6 @@
 // Service worker: caches the app shell for a fast start and an offline fallback.
 // It never caches API data. Bump CACHE on every deploy that changes public/.
-const CACHE = 'leaderboard-v19';
+const CACHE = 'leaderboard-v21';
 const SHELL = ['/', '/app.js', '/format.js', '/scene.js', '/vendor/three.js', '/styles.css', '/manifest.webmanifest',
                '/icons/icon-192.png', '/icons/apple-touch-icon.png',
                '/brand/btn_strava_connect_with_orange.svg', '/brand/api_logo_pwrdBy_strava_horiz_white.svg'];

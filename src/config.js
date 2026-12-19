@@ -6,7 +6,6 @@ const REQUIRED = [
   'STRAVA_CLIENT_ID',
   'STRAVA_CLIENT_SECRET',
   'STRAVA_WEBHOOK_VERIFY_TOKEN',
-  'INVITE_CODE',
 ];
 
 export class ConfigError extends Error {}
@@ -63,7 +62,10 @@ export function loadConfig(env = {}) {
     clientSecret: str('STRAVA_CLIENT_SECRET'),
     webhookVerifyToken: str('STRAVA_WEBHOOK_VERIFY_TOKEN'),
     subscriptionId,
+    // Optional: a room with this code is made sure to exist (room 1 takes it). Other rooms are
+    // created with `npm run room -- create "Name"`. ROOM_NAME names that first room.
     inviteCode: str('INVITE_CODE'),
+    roomName: str('ROOM_NAME'),
     timeZone,
     reconcileHours,
     logLevel: str('LOG_LEVEL') || 'info',

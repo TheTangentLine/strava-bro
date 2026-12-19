@@ -43,8 +43,8 @@ flowchart LR
 |---|----------|--------|
 | 1 | `GET /webhook` with the correct verify token | `200 {"hub.challenge": "<value>"}` |
 | 2 | `GET /webhook` with a wrong token | `403` |
-| 3 | `/auth/start` with a wrong invite code | `403`, no `pl` cookie |
-| 4 | New athlete signs in **without** an invite code | Callback page "Invite code needed". Mock recorded a revoke. No athlete row. |
+| 3 | `/auth/start` with a wrong room code | `403`, no `pl` cookie |
+| 4 | New athlete signs in **without** a room code | Callback page "Room code needed". Mock recorded a revoke. No athlete row. |
 | 5 | Sign-in, **same** cookie jar | Callback `303 /` with `sid`. `/api/me` works. |
 | 6 | Sign-in, callback from a **different** cookie jar | Callback page "You're connected". `/auth/status` with the original jar returns `done` and sets `sid`. |
 | 7 | `/auth/status` called again after `done` | `none` (claim already used) |
@@ -63,6 +63,20 @@ flowchart LR
 | 20 | `POST /api/me` with a nickname longer than 24 characters, or empty | `400` |
 | 21 | `/api/disconnect` | Mock saw a revoke. Athlete row gone. `sid` cleared. |
 | 22 | `purge()` with an activity whose `fetched_at` is 8 days old | Deleted |
+
+`test/rooms.test.js` covers several rooms in one app:
+
+| Scenario | Expect |
+|----------|--------|
+| `INVITE_CODE` set, first sign-in | Room 1 takes the code; a room made with `createRoom()` starts at 20 Sweat |
+| Boards, People and room codes | Each room sees only its own members and code |
+| Join a second room | Not onboarded there; own name and sharing per room; the board follows the open room |
+| Sign in on another device with another room's code | Joins it there; each device keeps its own open room; without a code, the room joined last |
+| Targets | Proposals, votes and majorities count per room; a vote on another room's proposal is refused |
+| Activities of someone in another room | `404` |
+| Week close | Winners, results, streaks, recap and Winners history per room, each with its room's target |
+| Leave | Gone from that room's board and history; leaving your last room is refused (`409`) |
+| Overtakes | Only people sharing in a room you share in hear about it, with your name and the room's name there |
 
 ## Trying webhooks by hand
 
@@ -85,7 +99,7 @@ Do this on both an iPhone 13 and an iPhone 17.
 - [ ] Open the URL in Safari. The install hint shows.
 - [ ] Add to Home Screen. The icon and name look right, and it opens full screen with no Safari bars.
 - [ ] Content isn't hidden under the notch, Dynamic Island or home indicator.
-- [ ] Enter the invite code, then Connect with Strava. Strava's approval page appears.
+- [ ] Enter the room code, then Connect with Strava. Strava's approval page appears.
 - [ ] After approving, you end up signed in, whether Strava finished in the app, in Safari or in the Strava app.
 - [ ] Choose a name and opt in. The board shows you.
 - [ ] Record a short walk on Strava. It appears on the board within about a minute.

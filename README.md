@@ -16,9 +16,9 @@ Grey liquid glass over a low-poly 3D valley (three.js), with lime accents. Shown
 
 ### Join
 
-Enter the invite code and connect with Strava. Sign in from the Home Screen app, not Safari.
+Enter the room code and connect with Strava. Sign in from the Home Screen app, not Safari.
 
-<p align="center"><img src="docs/screenshots/join.jpg" width="300" alt="Join screen: invite code and Connect with Strava"></p>
+<p align="center"><img src="docs/screenshots/join.jpg" width="300" alt="Join screen: room code and Connect with Strava"></p>
 
 ### Last week and the group target
 
@@ -64,13 +64,19 @@ Pick a number of Sweat per person per week; the screen says roughly what that is
 
 ### People
 
-The room code to invite a friend, then everyone in the group, whether they share, and when they joined. Tap 👥 at the top of the board.
+The room's name (anyone in it can rename it), the room code to invite a friend, then everyone in the room, whether they share, and when they joined. Tap 👥 at the top of the board.
 
 <p align="center"><img src="docs/screenshots/people.jpg" width="300" alt="People screen: everyone in the group with a Sharing badge, joined date, and an arrow on people whose activities you can open"></p>
 
 Tap a name with › to see their runs and walks this week: day, sport, distance, time, climb and Sweat, never titles. It's a second opt-in in Settings (**Show my activities to the group**, off by default), and works only between two people who have both turned it on.
 
 <p align="center"><img src="docs/screenshots/person.jpg" width="300" alt="One person's week: Sweat, distance, time and activity count, then each run with its stats"></p>
+
+### Rooms
+
+One app, several rooms: tap the room name above **This week** to switch, join another room with its code, or leave one. Each room has its own board, target, votes and winners, and you pick your name and what you share in each. Your runs count in every room you're in. Only the owner creates rooms (`npm run room -- create "Name"`, see [Deployment](docs/07-deployment.md)).
+
+<p align="center"><img src="docs/screenshots/rooms.jpg" width="300" alt="Rooms screen: your rooms with the open one ticked, a form to join another room by code, and a Leave button"></p>
 
 ### Settings and notifications
 
@@ -93,7 +99,7 @@ flowchart LR
 
 ```bash
 npm install
-npm run demo                   # http://localhost:3000 with made-up friends and a fake Strava (invite code: demo)
+npm run demo                   # http://localhost:3000 with made-up friends and a fake Strava (room codes: demo, work)
 npm test                       # unit and end-to-end tests: the Worker in Node, on a D1 shim, against a mock Strava
 npm run smoke                  # the same flows on the real Workers runtime (wrangler dev + local D1)
 ```
@@ -101,7 +107,7 @@ npm run smoke                  # the same flows on the real Workers runtime (wra
 To run it against a real Strava app locally:
 
 ```bash
-cp .dev.vars.example .dev.vars # fill in the Strava app, invite code; BASE_URL=http://localhost:8787
+cp .dev.vars.example .dev.vars # fill in the Strava app; BASE_URL=http://localhost:8787
 npm run db:migrate:local
 npm run dev                    # wrangler dev on http://localhost:8787
 ```
@@ -129,7 +135,7 @@ Strava always allows `localhost` as a callback. Deploying to Cloudflare (free) i
 | 5 | [Data model](docs/05-data-model.md) | SQLite schema, ER diagram, retention rules, key queries |
 | 6 | [Strava integration](docs/06-strava-integration.md) | App setup, OAuth, tokens, webhooks, rate limits, API terms and brand rules |
 | 7 | [Deployment (Ubuntu)](docs/07-deployment.md) | The earlier self-hosted Node version: Ubuntu, tunnel, systemd. Superseded by doc 11. |
-| 8 | [Security and privacy](docs/08-security-and-privacy.md) | Sessions, CSRF, XSS, secrets, invite code, data minimisation |
+| 8 | [Security and privacy](docs/08-security-and-privacy.md) | Sessions, CSRF, XSS, secrets, room codes, data minimisation |
 | 9 | [Testing](docs/09-testing.md) | Mock Strava server, test cases, manual iPhone checklist |
 | 10 | [Build plan](docs/10-build-plan.md) | Milestones in order, with a checklist for each |
 | 11 | [Cloudflare Workers + D1](docs/11-cloudflare-workers.md) | **How it's hosted and deployed**: architecture, free-plan limits, each module on Workers, D1 migrations, crons, deploy steps, tests |
@@ -164,7 +170,7 @@ Strava's API Policy (section 2.3) says one user's Strava data should only be sho
 
 - Sharing is opt-in and off by default.
 - Only weekly totals are shared.
-- The group is closed and invite-only.
+- Each room is closed: you need its code to get in.
 - Data is purged weekly.
 
 It doesn't remove the risk, though. Before you rely on it, email <developers@strava.com> describing the app, and get a yes in writing. See [Strava integration: terms](docs/06-strava-integration.md#7-api-terms-and-how-this-design-fits).

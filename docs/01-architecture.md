@@ -63,11 +63,13 @@ flowchart TB
     APPJS --> SVC["services.js<br/>per-invocation wiring and budget"]
     JOBS --> SVC
     APPJS --> AUTH["auth routes<br/>/auth/start, /auth/callback, /auth/status"]
-    APPJS --> APIR["app API<br/>/api/me, /api/leaderboard, /api/target, /api/sync, /api/logout, /api/disconnect"]
+    APPJS --> APIR["app API<br/>/api/me, /api/rooms, /api/leaderboard, /api/target, /api/sync, /api/logout, /api/disconnect"]
     APPJS --> WH["webhook routes<br/>GET and POST /webhook"]
 
     AUTH --> STRAVA["strava.js<br/>OAuth, token refresh lease, API calls"]
     AUTH --> SYNC
+    APIR --> ROOMS["rooms.js<br/>codes, join, leave, current room"]
+    ROOMS --> DBM
     APIR --> LB["leaderboard.js<br/>totals, sport filters"]
     APIR --> TG["targets.js<br/>group target"]
     APIR --> SYNC["sync.js<br/>full sync, webhook events, purge, catch-up"]
@@ -93,8 +95,9 @@ Static files never reach this code: Cloudflare serves `public/` directly, and on
 | `db.js` | `createDb(env.DB, budget)`: `one`, `all`, `run`, `stmt`, `batch` over D1. The schema is in `migrations/` (see [Data model](05-data-model.md)) |
 | `strava.js` | `authorizeUrl(state)`, `exchangeCode(code)`, `accessToken(athleteId)` (refreshes under a D1 lease), `listActivitiesAfter()`, `getActivity()`, `revokeToken()` |
 | `sync.js` | `syncAthlete(id)`, `handleEvent(webhookEvent)`, `purge()`, `reconcileSome({ budget })` |
-| `leaderboard.js` | `buildLeaderboard(db, { week, sport, viewerId })`, `sportFilter(sport)` |
-| `targets.js` | The group target: `state(viewerId)`, `propose()`, `vote()`, `withdraw()`. Activates a proposal once everyone sharing agrees. |
+| `rooms.js` | `createRoom()`, `ensureBootstrapRoom()` (gives `INVITE_CODE` to the first room), `roomByCode()`, `joinRoom()`, `leaveRoom()`, `currentMembership()`, `roomsOf()`, `newRoomCode()` |
+| `leaderboard.js` | `buildLeaderboard(db, { week, sport, viewerId, roomId })`, `listMembers()`, `memberActivities()`, `sportFilter(sport)` |
+| `targets.js` | The group target of one room: `state(viewerId, roomId)`, `propose()`, `vote()`, `withdraw()`. Activates a proposal once more than half of that room's sharing members agree. |
 | `app.js` | Hono app: security headers, cookies, JSON guard, body limits, all routes |
 
 ## Repository layout
@@ -120,6 +123,6 @@ See [Cloudflare Workers + D1, section 3](11-cloudflare-workers.md#3-repository-l
 4. **Minimal fields.** Store only runs and walks: sport type, start time, distance, moving time and name. Rides and other sports aren't stored. Name is only shown to the activity's owner. No maps, routes, heart rate or power.
 5. **Totals only to others, unless both opt in.** Friends see each other's weekly sums. Individual activities are the owner's, unless two people have both turned on "Show my activities to the group": then each can see the other's runs and walks (stats only, never titles) from the People screen.
 6. **A sign-in that survives the iPhone cookie split.** Home Screen web apps keep cookies separate from Safari, so sign-in uses a pending login that the app collects by polling. See [Flows](02-flows.md#1-a-friend-joins).
-7. **Invite code.** Only people with the code can connect for the first time. Strava's 10-athlete cap is a second limit.
+7. **Rooms with codes.** One app holds several rooms, each with its own code, board, target and winners. Only people with a room's code can get in, and only the owner creates rooms (`npm run room`). One Strava account can be in several rooms, with its own name and sharing choices in each; activities are stored once and count in every room. Strava's athlete cap (for the whole app) is a second limit.
 8. **A group target everyone agrees to.** One weekly goal each. Anyone sharing can propose one; it starts only when everyone sharing has agreed, and one decline cancels it.
 9. **No server to run.** The backend is a Cloudflare Worker: requests and crons each run briefly, with no shared memory between them. State that the old Node server kept in memory (the token refresh lock, the invite lockout, Strava's 429 backoff) lives in D1. See [Cloudflare Workers + D1](11-cloudflare-workers.md).

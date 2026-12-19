@@ -14,9 +14,9 @@ Five flows cover everything the app does:
 
 ### Step by step
 
-1. You send the friend the URL and the invite code.
+1. You send the friend the URL and the room code (each room has its own; see the People screen).
 2. They open the URL in **Safari**, tap **Share → Add to Home Screen**, and open the app **from the Home Screen**.
-3. They enter the invite code and tap **Connect with Strava**.
+3. They enter the room code and tap **Connect with Strava**.
 4. The backend creates a *pending login* and sends the app to Strava's approval page.
 5. They approve. Strava redirects to `/auth/callback` with a one-time `code`.
 6. The backend exchanges the code for tokens, saves the athlete and pulls this week's activities.
@@ -46,9 +46,9 @@ sequenceDiagram
     participant S as Strava
     participant X as Safari or Strava app
 
-    F->>A: Enter invite code, tap Connect with Strava
-    A->>B: POST /auth/start with inviteCode
-    B->>B: Check code, create pending login (hash of state, hash of claim, invited)
+    F->>A: Enter room code, tap Connect with Strava
+    A->>B: POST /auth/start with inviteCode (the room code)
+    B->>B: Check code, create pending login (hash of state, hash of claim, invited, room)
     B-->>A: 200 with Strava authorize URL, Set-Cookie pl=claim (15 min)
     A->>A: Remember "connecting" in localStorage
     A->>S: Open authorize URL (scope activity:read, state)
@@ -91,9 +91,10 @@ sequenceDiagram
 
 | Situation | What happens |
 |-----------|--------------|
-| Wrong invite code | `403 "That invite code isn't right."`. After 20 wrong codes in an hour, `/auth/start` returns 429 for that hour. |
-| New athlete with no invite code | The callback revokes the new Strava token and shows "Invite code needed". |
-| Returning athlete (already in DB), no code | Allowed. The invite code is only needed the first time. |
+| Wrong room code | `403 "That room code isn't right."`. After 20 wrong codes in an hour, `/auth/start` and `/api/rooms/join` return 429 for that hour. |
+| New athlete with no room code | The callback revokes the new Strava token and shows "Room code needed". |
+| Returning athlete (already in DB), no code | Allowed, and opens the room they joined last. The room code is only needed the first time. |
+| Returning athlete with another room's code | Joins that room too and opens it. Their other rooms stay. |
 | User unticks the activities permission on Strava | `scope` lacks `activity:read`, so the callback shows "Activity access needed". |
 | User taps Cancel on Strava | The callback gets `error=access_denied` and shows "Connection cancelled". |
 | Pending login older than 15 minutes | "Link expired". The app's poll gets `expired` and returns to the join screen. |

@@ -44,7 +44,7 @@ erDiagram
     PENDING_LOGINS {
         TEXT state_hash PK "sha256 of OAuth state"
         TEXT claim_hash UK "sha256 of the pl cookie"
-        INTEGER invited "1 if a valid invite code was given"
+        INTEGER invited "1 if a valid room code was given"
         INTEGER athlete_id "set when the callback completes"
         INTEGER created_at "epoch ms, expires after 15 min"
     }
@@ -130,7 +130,7 @@ CREATE UNIQUE INDEX targets_one_active  ON targets(status) WHERE status = 'activ
 | Table or column | Purpose |
 |---|---|
 | `athletes.refresh_lock_until` | Lease (epoch ms) so only one invocation refreshes an athlete's Strava token at a time |
-| `invite_failures(at)` | Wrong invite codes, for the 20-per-hour lockout. Purged after an hour. |
+| `invite_failures(at)` | Wrong room codes, for the 20-per-hour lockout. Purged after an hour. |
 | `app_state(key, value)` | Shared settings such as `strava_blocked_until` after a Strava 429 |
 
 `migrations/0003_recap_streaks_push.sql` adds the weekly recap, streaks and push:
@@ -210,6 +210,40 @@ ALTER TABLE athletes ADD COLUMN share_activities INTEGER NOT NULL DEFAULT 0;  --
 It only counts while `share_opt_in` is on too, and only between two people who both have it on. Off for everyone to start.
 
 `migrations/0008_default_target.sql` gives a new room a starting target of 20 Sweat (`DEFAULT_SWEAT_TARGET`), only if it has no active target yet.
+
+`migrations/0009_rooms.sql` lets one app hold several rooms, each with its own code, board, target, votes and winners. One Strava account can be in several rooms:
+
+```sql
+CREATE TABLE rooms (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT NOT NULL,
+  invite_code TEXT UNIQUE COLLATE NOCASE,  -- the room code; NULL until set
+  created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE room_members (                -- what used to be per athlete is now per room
+  room_id          INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  athlete_id       INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  nickname         TEXT NOT NULL,          -- your name in this room
+  share_opt_in     INTEGER NOT NULL DEFAULT 0,
+  share_activities INTEGER NOT NULL DEFAULT 0,
+  onboarded        INTEGER NOT NULL DEFAULT 0,
+  target_streak    INTEGER NOT NULL DEFAULT 0,
+  joined_at        INTEGER NOT NULL,
+  PRIMARY KEY (room_id, athlete_id)
+);
+
+ALTER TABLE targets        ADD COLUMN room_id INTEGER NOT NULL DEFAULT 1;  -- one active and one pending per room
+ALTER TABLE sessions       ADD COLUMN room_id INTEGER;  -- the room this device has open
+ALTER TABLE pending_logins ADD COLUMN room_id INTEGER;  -- the room whose code was typed
+-- weekly_results and season_weeks are rebuilt with room_id in their primary key.
+```
+
+Everything that existed goes into room 1 ("Our room", code NULL), and everyone becomes a member of it with their current name, sharing choices and streak. The `targets_one_pending` and `targets_one_active` indexes are now on `(room_id)`. The old `athletes.nickname`, `share_opt_in`, `share_activities`, `onboarded` and `target_streak` columns stay but are no longer read (`athletes.nickname` is the default name in a room you join). Activities, Strava tokens and push devices stay per athlete: your runs count in every room you're in.
+
+The room code of room 1 is filled in the first time someone signs in or joins, from the optional `INVITE_CODE` secret (`ensureBootstrapRoom` in `src/rooms.js`), or with `npm run room -- code 1 <code>`. New rooms are made with `npm run room -- create "Name"`, which also gives them a 20 Sweat target.
+
+`migrations/0010_room_rename.sql` adds `rooms.renamed_by` (athlete id) and `rooms.renamed_at`: anyone in a room can rename it from the People screen, and People says who did last. The name is looked up in `room_members`, so it disappears if that person leaves.
 
 ## Mapping Strava fields to columns
 

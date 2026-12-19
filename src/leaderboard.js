@@ -40,28 +40,31 @@ export function athleteKey(id) {
   return crypto.createHash('sha256').update(`athlete:${id}`).digest('hex').slice(0, 12);
 }
 
-export async function buildLeaderboard(db, { week, sport, viewerId, timeZone }) {
+/** The board for one room: everyone in it, with this week's totals. Null if the viewer isn't in it. */
+export async function buildLeaderboard(db, { week, sport, viewerId, roomId, timeZone }) {
   sport = normaliseSport(sport);
   const filter = sportFilter(sport, 'act.sport_type');
 
   const totals = await db.all(`
     SELECT a.id            AS athleteId,
-           a.nickname      AS nickname,
-           a.share_opt_in  AS shareOptIn,
+           m.nickname      AS nickname,
+           m.share_opt_in  AS shareOptIn,
            a.last_sync_at  AS lastSyncAt,
-           a.target_streak AS streak,
+           m.target_streak AS streak,
            COALESCE(SUM(act.distance), 0)       AS distance,
            COALESCE(SUM(act.moving_time), 0)    AS movingTime,
            COUNT(act.id)                        AS activities,
            ${sweatColumn('act')},
            ${runWalkColumns('act')}
-      FROM athletes a
+      FROM room_members m
+      JOIN athletes a ON a.id = m.athlete_id
       LEFT JOIN activities act
         ON act.athlete_id = a.id
        AND act.start_date >= ?
        AND act.start_date <  ?
        AND ${filter.sql}
-     GROUP BY a.id`, week.start, week.end, ...filter.params);
+     WHERE m.room_id = ?
+     GROUP BY a.id`, week.start, week.end, ...filter.params, roomId);
 
   const mine = totals.find((t) => t.athleteId === viewerId);
   if (!mine) return null;
@@ -130,12 +133,14 @@ const sharesActivities = (r) => r.share_opt_in === 1 && r.share_activities === 1
  * activities }, or { error, status }. Only when the viewer and that person both share their
  * activities. Stats only, never titles.
  */
-export async function memberActivities(db, { viewerId, key, week, timeZone }) {
-  const people = await db.all('SELECT id, nickname, share_opt_in, share_activities, onboarded FROM athletes');
+export async function memberActivities(db, { viewerId, roomId, key, week, timeZone }) {
+  const people = await db.all(
+    `SELECT athlete_id AS id, nickname, share_opt_in, share_activities, onboarded
+       FROM room_members WHERE room_id = ?`, roomId);
   const viewer = people.find((p) => p.id === viewerId);
   if (!viewer) return { error: 'Not signed in', status: 401 };
   const person = people.find((p) => p.onboarded === 1 && athleteKey(p.id) === String(key));
-  if (!person) return { error: "That person isn't in the group.", status: 404 };
+  if (!person) return { error: "That person isn't in this room.", status: 404 };
   if (person.id !== viewerId && !sharesActivities(viewer)) {
     return { error: "Turn on “Show my activities to the group” in Settings to see other people's.", status: 403 };
   }
@@ -167,12 +172,12 @@ export async function memberActivities(db, { viewerId, key, week, timeZone }) {
  * joined: never totals. Streaks only when both the viewer and the member share (like the board).
  * People who haven't finished onboarding are left out, except the viewer.
  */
-export async function listMembers(db, viewerId) {
+export async function listMembers(db, viewerId, roomId) {
   const rows = await db.all(`
-    SELECT id, nickname, share_opt_in AS sharing, share_opt_in, share_activities,
-           created_at AS createdAt, target_streak AS streak
-      FROM athletes
-     WHERE onboarded = 1 OR id = ?`, viewerId);
+    SELECT athlete_id AS id, nickname, share_opt_in AS sharing, share_opt_in, share_activities,
+           joined_at AS createdAt, target_streak AS streak
+      FROM room_members
+     WHERE room_id = ? AND (onboarded = 1 OR athlete_id = ?)`, roomId, viewerId);
   const viewer = rows.find((r) => r.id === viewerId);
   if (!viewer) return null;
   const viewerSharing = viewer.sharing === 1;

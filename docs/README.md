@@ -30,7 +30,7 @@ flowchart LR
 | 5 | [Data model](docs/05-data-model.md) | SQLite schema, ER diagram, retention rules, key queries |
 | 6 | [Strava integration](docs/06-strava-integration.md) | App setup, OAuth, tokens, webhooks, rate limits, API terms and brand rules |
 | 7 | [Deployment (Ubuntu)](docs/07-deployment.md) | The earlier self-hosted Node version: Ubuntu, tunnel, systemd. Superseded by doc 11. |
-| 8 | [Security and privacy](docs/08-security-and-privacy.md) | Sessions, CSRF, XSS, secrets, invite code, data minimisation |
+| 8 | [Security and privacy](docs/08-security-and-privacy.md) | Sessions, CSRF, XSS, secrets, room codes, data minimisation |
 | 9 | [Testing](docs/09-testing.md) | Mock Strava server, test cases, manual iPhone checklist |
 | 10 | [Build plan](docs/10-build-plan.md) | Milestones in order, with a checklist for each |
 | 11 | [Cloudflare Workers + D1](docs/11-cloudflare-workers.md) | **How it's hosted and deployed**: architecture, free-plan limits, each module on Workers, D1 migrations, crons, deploy steps, tests |
@@ -65,7 +65,7 @@ Strava's API Policy (section 2.3) says one user's Strava data should only be sho
 
 - Sharing is opt-in and off by default.
 - Only weekly totals are shared.
-- The group is closed and invite-only.
+- Each room is closed: you need its code to get in.
 - Data is purged weekly.
 
 It doesn't remove the risk, though. Before you rely on it, email <developers@strava.com> describing the app, and get a yes in writing. See [Strava integration: terms](docs/06-strava-integration.md#7-api-terms-and-how-this-design-fits).

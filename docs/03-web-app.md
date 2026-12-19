@@ -53,9 +53,9 @@ stateDiagram-v2
 
 - App name and a one-line description
 - **Install hint** if the app is in Safari rather than opened from the Home Screen (see [iPhone specifics](#iphone-specifics))
-- **Invite code** field, labelled "only needed the first time". The last code used is kept in `localStorage`.
+- **Room code** field, labelled "only needed the first time". The last code used is kept in `localStorage`.
 - **Connect with Strava** button, using the official image from `brand/`, which is required by Strava's brand guidelines
-- An area for errors ("That invite code isn't right.")
+- An area for errors ("That room code isn't right.")
 
 On tap: `POST /auth/start` → save `connectingAt = Date.now()` in `localStorage` → `location.href = url`.
 
@@ -184,9 +184,19 @@ The 📅 button in the board's header opens the week-by-week history (`GET /api/
 - A win is the most distance in a week among people sharing that week, the same rule as the Monday recap. Only people sharing now are named; a past winner who stopped sharing shows as "Not sharing now".
 - People who don't share see a prompt to turn sharing on instead.
 
+### Rooms
+
+The room's name sits above **This week** on the board, in green with a ▾. Tapping it opens **Rooms**:
+
+- Your rooms, the open one ticked. Tap another to switch: the board, target, People and Winners all change to that room. Each device remembers its own room.
+- **Join another room**: type a room code. A room you're new to opens on its own welcome screen ("Welcome to Work crew"), where you pick your name and what you share *there*. Your other rooms keep their own choices.
+- **Leave** *(room name)*, shown when you're in more than one room. To leave your last room, use Disconnect in Settings.
+
+If you end up in no room, the app opens this screen with only the join form. Settings says which room its name and sharing switches are for.
+
 ### People
 
-The 👥 button in the board's header opens the **room code** (the invite code, with **Copy** and, where the phone supports it, **Invite a friend** through the share sheet) and a list of everyone in the group (`GET /api/members`): avatar, nickname, the day they joined, and a **Sharing** or **Not sharing** badge. You come first, then people sharing, then the rest. Streak chips appear only if both you and they share. People who signed in but haven't picked a name yet aren't listed. A note under the list says who can see what.
+The 👥 button in the board's header opens the current room's **name**, with **Rename** (anyone in the room can change it, like a group chat; a line says who renamed it last), its **room code** (with **Copy** and, where the phone supports it, **Invite a friend** through the share sheet) and a list of everyone in the group (`GET /api/members`): avatar, nickname, the day they joined, and a **Sharing** or **Not sharing** badge. You come first, then people sharing, then the rest. Streak chips appear only if both you and they share. People who signed in but haven't picked a name yet aren't listed. A note under the list says who can see what.
 
 **Someone's activities.** Settings has a second switch under the sharing one: **Show my activities to the group** (off by default, and only available while weekly totals are shared). When you and someone else both have it on, their row gets a › and opens a screen with their week: Sweat, distance, time and activity count, then each run and walk with its day, sport, distance, time, climb and Sweat, and a **View on Strava** link. Titles are never shown to anyone but the owner. Your own row opens what others see of yours. If you haven't turned it on but others have, a note says how many share and where to turn it on. (`GET /api/members/:key/activities`.)
 
@@ -351,6 +361,7 @@ Every `POST` sends JSON, even an empty `{}`, because the backend rejects other c
 | `metric` | `distance` and so on | Remember the chosen tab |
 | `sport` | `all` and so on | Remember the chosen chip |
 | `inviteCode` | last code typed | Prefill on re-join |
+| `recap-hidden-<room id>` | week start | The "Last week" card was hidden, per room |
 | `connectingAt` | timestamp | Know to show Connecting after Strava |
 | `hideInstallHint` | `1` | User dismissed the hint |
 
