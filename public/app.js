@@ -651,6 +651,46 @@ function shownTarget(b) {
 /** "30 Sweat" rather than "30.0 Sweat" for the target itself. */
 const formatTarget = (metric, value) => (metric === 'sweat' ? `${value} Sweat` : formatMetric(metric, value));
 
+// Sweat per km at a steady pace on flat ground is 12 ÷ pace (minutes per km).
+const SWEAT_PACES = [
+  ['Walk', 15], ['Walk', 12], ['Walk', 10],
+  ['Run', 8], ['Run', 7], ['Run', 6], ['Run', 5], ['Run', 4],
+];
+
+/**
+ * The (?) next to "Weekly target" and the panel it opens: how pace turns into Sweat, as a table,
+ * with how far you'd still need to go at each pace (or how far the whole target is, once done).
+ * Open or closed is kept across board reloads.
+ */
+function sweatHelp(active, toGo) {
+  const panelId = 'sweat-help';
+  const open = state.sweatHelpOpen === true;
+  const km = (n) => (n < 10 ? (Math.ceil(n * 10) / 10).toFixed(1) : String(Math.ceil(n)));
+  const need = toGo > 0 ? toGo : active?.sweat; // what the last column measures
+  const button = h('button', {
+    class: 'help-button', type: 'button', 'aria-label': 'How Sweat works',
+    'aria-expanded': String(open), 'aria-controls': panelId,
+    onclick: () => { state.sweatHelpOpen = !open; renderBoard(); },
+  }, '?');
+  const panel = open && h('div', { class: 'sweat-help', id: panelId },
+    h('p', { class: 'small' }, 'Every run and walk scores Sweat for each km, by its pace. Faster scores more, runs and walks alike.'),
+    h('table', { class: 'sweat-table' },
+      h('thead', null, h('tr', null,
+        h('th', { scope: 'col' }, ''),
+        h('th', { scope: 'col' }, 'Pace'),
+        h('th', { scope: 'col' }, 'Sweat per km'),
+        need && h('th', { scope: 'col' }, toGo > 0 ? `km for the ${toGo.toFixed(1)} left` : `km for ${need}`))),
+      h('tbody', null, SWEAT_PACES.map(([sport, pace]) => h('tr', null,
+        h('th', { scope: 'row' }, sport),
+        h('td', null, String(pace)),
+        h('td', null, String(+(12 / pace).toFixed(2))),
+        need && h('td', null, km(need / (12 / pace))))))),
+    h('p', { class: 'muted small' },
+      'Pace is minutes per km. Hills add a little: 100 m up over 5 km is +10%. '
+      + 'An activity averaging over 25 km/h (a bus or car with the watch on) scores nothing.'));
+  return { button, panel };
+}
+
 /** About how far, at SWEAT.md's reference paces, makes up this much Sweat: 2 per km run at pace 6, 1 per km walked at pace 12. */
 function sweatHint(sweat) {
   const km = (n) => `${n < 10 ? (Math.ceil(n * 10) / 10).toFixed(1) : Math.ceil(n)} km`;
@@ -664,10 +704,11 @@ function targetCard(b) {
   const you = active?.you ?? { sweat: 0, run: 0, walk: 0 };
   const done = !!active && you.sweat + 1e-6 >= active.sweat; // same test as the server's
   const toGo = active ? Math.ceil((active.sweat - you.sweat) * 10 - 1e-6) / 10 : 0; // rounded up, so it's enough
+  const help = sweatHelp(active, done ? 0 : toGo);
   const activeBlock = active
     ? h('div', { class: 'target-active' },
       h('div', { class: 'target-head' },
-        h('span', { class: 'eyebrow' }, 'Weekly target'),
+        h('span', { class: 'eyebrow-with-help' }, h('span', { class: 'eyebrow' }, 'Weekly target'), help.button),
         b.sharing && h('span', { class: 'muted small' }, `${active.reached} of ${active.members} there`)),
       h('p', { class: 'target-value' }, formatGoal(active)),
       h('div', { class: 'goal-part' },
@@ -677,13 +718,13 @@ function targetCard(b) {
             done ? `\u2713 ${formatSweat(you.sweat)}` : `${formatSweat(you.sweat)} of ${formatGoal(active)}`)),
         h('div', { class: 'progress', vars: { '--p': `${(goalProgress(active, you) * 100).toFixed(1)}%` } })),
       h('p', { class: 'muted small' }, `Run ${formatDistance(you.run)} \u00b7 Walk ${formatDistance(you.walk)} this week.`),
-      h('p', { class: 'muted small' }, done
-        ? 'Done! Target hit this week.'
-        : `To go: ${toGo.toFixed(1)} Sweat, ${sweatHint(toGo)}.`),
+      done && h('p', { class: 'muted small' }, 'Done! Target hit this week.'),
       b.me.streak > 0 && h('p', { class: 'streak-line' },
-        `\u{1F525} ${b.me.streak}-week streak. ${done ? 'Locked in for this week.' : `Hit it again to make it ${b.me.streak + 1}.`}`))
+        `\u{1F525} ${b.me.streak}-week streak. ${done ? 'Locked in for this week.' : `Hit it again to make it ${b.me.streak + 1}.`}`),
+      help.panel)
     : h('div', { class: 'target-none' },
-      h('span', { class: 'eyebrow' }, 'Weekly target'),
+      h('span', { class: 'eyebrow-with-help' }, h('span', { class: 'eyebrow' }, 'Weekly target'), help.button),
+      help.panel,
       h('p', { class: 'muted' }, 'No target yet. Set a weekly Sweat goal, and once more than half agree it shows on the board.'));
 
   const pendingBlock = pending && h('div', { class: 'target-pending' },

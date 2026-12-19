@@ -22,7 +22,7 @@ Enter the invite code and connect with Strava. Sign in from the Home Screen app,
 
 ### Last week and the group target
 
-On Monday a card sums up last week: who won, and how many hit the target. Below it is this week's target (25 Sweat, say) with your progress and your run and walk km, and a new proposal that starts once more than half agree.
+On Monday a card sums up last week: who won, and how many hit the target. Below it is this week's target (a new room starts at 20 Sweat) with your progress and your run and walk km, and a new proposal that starts once more than half agree.
 
 <p align="center"><img src="docs/screenshots/board.jpg" width="300" alt="Board: last week recap card, weekly target and a pending proposal with votes"></p>
 

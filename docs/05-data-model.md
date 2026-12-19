@@ -209,6 +209,8 @@ ALTER TABLE athletes ADD COLUMN share_activities INTEGER NOT NULL DEFAULT 0;  --
 
 It only counts while `share_opt_in` is on too, and only between two people who both have it on. Off for everyone to start.
 
+`migrations/0008_default_target.sql` gives a new room a starting target of 20 Sweat (`DEFAULT_SWEAT_TARGET`), only if it has no active target yet.
+
 ## Mapping Strava fields to columns
 
 | Column | Strava field (`SummaryActivity` / `DetailedActivity`) | Notes |

@@ -51,8 +51,12 @@ test('setup: three sharing members and one who does not share', async () => {
   alex = await member(2, 'Alex');
   jo = await member(3, 'Jo');
   priv = await member(4, 'Priv', false);
+  // A new room starts at 20 Sweat. The tests below start from no target at all.
   const r = await sam('GET', '/api/target');
-  assert.deepEqual(r.data, { active: null, pending: null });
+  assert.equal(r.data.active.sweat, 20);
+  assert.equal(r.data.pending, null);
+  ctx.db.prepare('DELETE FROM targets').run();
+  assert.deepEqual((await sam('GET', '/api/target')).data, { active: null, pending: null });
 });
 
 test('validation', async () => {

@@ -150,12 +150,12 @@ The elevation weight is half of SWEAT.md v1.0's, since climbing data is noisy. A
 
 ### Group target
 
-A card at the top of the leaderboard. A target is a number of Sweat per person per week ("30 Sweat"): everyone aims for their own 30, from runs and walks together. SWEAT.md suggests 30; the avsq room uses 25.
+A card at the top of the leaderboard. A target is a number of Sweat per person per week ("20 Sweat"): everyone aims for their own 20, from runs and walks together. A new room starts at 20 (migration 0008); SWEAT.md suggests 30.
 
 | State | Shows |
 |-------|-------|
 | No target | "No target yet" and **Set a target** |
-| Active | "Weekly target · 30 Sweat", "2 of 6 there", your progress bar ("You 22.4 Sweat of 30 Sweat", or "✓ 39.4 Sweat"), your raw run and walk km ("Run 13.6 km · Walk 7.7 km this week"), what's left in Sweat and roughly what that is in km ("about 3.8 km of running at pace 6, or 7.6 km of walking at pace 12"), and **Change the target** |
+| Active | "Weekly target · 30 Sweat", "2 of 6 there", your progress bar ("You 22.4 Sweat of 30 Sweat", or "✓ 39.4 Sweat"), your raw run and walk km ("Run 13.6 km · Walk 7.7 km this week"), a **?** next to "Weekly target" that opens a table of pace → Sweat per km for walks (pace 15, 12, 10) and runs (8 down to 4), with how many km you'd still need at each pace (or how many km the whole target is, once you've hit it), and **Change the target** |
 | Pending proposal | Who proposed what, a chip for each person sharing with ✓ (agree), ✕ (decline) or …, "2 of 6 agree. It starts at 4 (more than half)", and **Agree** / **Decline** (or "Agree instead" / "Decline instead" to change your vote; **Withdraw** for the proposer). |
 
 **Set or change the target** opens its own screen: a short explanation of Sweat, a Sweat field (whole numbers) with quick picks 20, 25, 30 and 40, a line saying what that is in km at the reference paces, and **Propose to the group**.
@@ -195,7 +195,7 @@ The 👥 button in the board's header opens the **room code** (the invite code, 
 Its own screen, opened from the link at the bottom of the standings (shown when at least two people sharing are active this week). What goes up the side follows the tab you came from: **Sweat vs time** from the Sweat tab, **Distance vs time** from Distance or Time. The screen has the All/Run/Walk chips (shared with the board). It's an SVG scatter plot: moving time across, Sweat or distance up, one dot per person. Your dot is lime and bigger, everyone else's grey, so identity never depends on colour alone: names sit next to the dots where they fit (right, left, above or below, otherwise left off). Higher and further left means more Sweat an hour, or a faster pace.
 
 - Tap or focus a dot (each is a button with an `aria-label`) for a tooltip with Sweat (on Sweat vs time), distance, moving time and pace. Tap empty space to close it.
-- On Sweat vs time with the sport filter on All, a dashed lime line marks the target ("Target 25 Sweat").
+- On Sweat vs time with the sport filter on All, a dashed lime line marks the target ("Target 20 Sweat").
 - With fewer than two people active for the chosen sport, it says so instead.
 - The standings above are the table view of the same numbers.
 

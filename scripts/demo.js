@@ -83,12 +83,13 @@ for (const [id, nickname, acts] of friends) {
 // Sam, Alex and Mia also share their activity lists (turn it on in Settings to see them from People).
 db.prepare('UPDATE athletes SET share_activities = 1 WHERE id IN (2, 3, 5)').run();
 
-// The group target (25 Sweat), and Sam's proposal to raise it to 30 Sweat: Sam and Alex
+// The group target (20 Sweat, the starting target), and Sam's proposal to raise it to 25 Sweat: Sam and Alex
 // agree, Ben declined, and it needs 4 of 6. Agree on the board to help it along.
 const addTarget = db.prepare(`INSERT INTO targets (metric, value, sweat_value, proposed_by, status, created_at, decided_at)
                               VALUES ('distance', ?, ?, ?, ?, ?, ?)`);
-addTarget.run(25, 25, 3, 'active', now - 3 * 86_400_000, now - 2 * 86_400_000);
-const { lastInsertRowid: proposal } = addTarget.run(30, 30, 2, 'pending', now - 3_600_000, null);
+db.prepare('DELETE FROM targets').run(); // replaces the starting target from migration 0008
+addTarget.run(20, 20, 3, 'active', now - 3 * 86_400_000, now - 2 * 86_400_000);
+const { lastInsertRowid: proposal } = addTarget.run(25, 25, 2, 'pending', now - 3_600_000, null);
 for (const [id, vote] of [[2, 'agree'], [3, 'agree'], [6, 'decline']]) {
   db.prepare('INSERT INTO target_votes (target_id, athlete_id, vote, voted_at) VALUES (?, ?, ?, ?)').run(proposal, id, vote, now);
 }
@@ -97,7 +98,7 @@ for (const [id, vote] of [[2, 'agree'], [3, 'agree'], [6, 'decline']]) {
 const prevWeek = currentWeek(config.timeZone, week.start - 1);
 const addResult = db.prepare(`
   INSERT INTO weekly_results (week_start, athlete_id, shared, distance, moving_time, activities, sweat, target_metric, target_sweat, hit)
-  VALUES (?, ?, 1, ?, ?, ?, ?, 'sweat', 25, ?)`);
+  VALUES (?, ?, 1, ?, ?, ?, ?, 'sweat', 20, ?)`);
 for (const [id, km, min, n, sweat, streak, hit] of [[2, 27.4, 150, 4, 61.2, 3, 1], [3, 21.0, 230, 3, 31.5, 1, 1], [4, 12.5, 90, 2, 21.4, 0, 0], [5, 22.8, 300, 2, 30.6, 2, 1], [6, 4.1, 40, 1, 5.0, 0, 0]]) {
   addResult.run(prevWeek.start, id, km * 1000, min * 60, n, sweat, hit);
   db.prepare('UPDATE athletes SET target_streak = ? WHERE id = ?').run(streak, id);

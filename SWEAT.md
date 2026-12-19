@@ -466,7 +466,7 @@ The leaderboard uses the v1.0 formula with three settings changed, to suit a sma
 |---|---:|---:|---|
 | Elevation Weight $\lambda$ | 10 | **5** | Elevation gain is noisy and differs between devices (§9), so hills count half as much: 100 m over 5 km adds 10%, not 20%. |
 | Maximum average speed | none | **25 km/h** | An activity averaging over 25 km/h scores 0 Sweat. That's faster than anyone runs, so it's a car, bus or bike ride with the watch left on. Speed weighs heavily in Sweat, so one such ride could score many weeks' worth. Its distance and time still count on the Distance and Time tabs. |
-| Weekly Goal | 30 Sweat | **25 Sweat** | The group's choice. It can change by majority vote in the app. |
+| Weekly Goal | 30 Sweat | **20 Sweat** | Where a new room starts. Each group can change it by majority vote in the app. |
 
 So each activity scores:
 
@@ -480,4 +480,4 @@ $$
 }
 $$
 
-25 Sweat is, for example, 12.5 km of running at pace 6 or 25 km of walking at pace 12 on flat ground.
+20 Sweat is, for example, 10 km of running at pace 6 or 20 km of walking at pace 12 on flat ground.

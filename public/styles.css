@@ -479,6 +479,27 @@ input[type="text"]:focus { outline: none; border-color: rgb(255 255 255 / 0.45);
 /* Group target */
 .target { gap: 14px; }
 .target-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.eyebrow-with-help { display: inline-flex; align-items: center; gap: 8px; }
+.help-button {
+  width: 22px; height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 0.35);
+  background: none;
+  color: var(--muted);
+  font: 700 13px/1 inherit;
+  padding: 0;
+  cursor: pointer;
+  position: relative;
+}
+.help-button::after { content: ''; position: absolute; inset: -11px; } /* 44 px tap target */
+.help-button[aria-expanded="true"] { color: #1c1c1e; background: var(--lime); border-color: var(--lime); }
+.sweat-help { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; background: rgb(255 255 255 / 0.06); }
+.sweat-help p { margin: 0; }
+.sweat-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.sweat-table th, .sweat-table td { padding: 5px 4px; text-align: right; border-top: 0.5px solid rgb(255 255 255 / 0.1); }
+.sweat-table th:first-child { text-align: left; }
+.sweat-table thead th { color: var(--muted); font-size: 12px; font-weight: 600; border-top: 0; vertical-align: bottom; }
+.sweat-table tbody th { font-weight: 600; }
 .target-value { font-size: 30px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
 .target-value .muted { font-size: 16px; font-weight: 500; letter-spacing: 0; }
 .small-value { font-size: 22px; }

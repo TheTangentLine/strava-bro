@@ -31,6 +31,9 @@ export function sweatSql(alias = 'act') {
             ELSE 0 END)`;
 }
 
+/** The weekly target a new room starts with (migrations/0008_default_target.sql). */
+export const DEFAULT_SWEAT_TARGET = 20;
+
 /** { sweat } from a targets row, or null. */
 export function goalFromRow(row) {
   if (!row || !(row.sweat_value > 0)) return null;
