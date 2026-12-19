@@ -610,47 +610,68 @@ const models = {
   },
 
   twins(g) {
-    // Two high-tops full of sweat, tied together so nobody gets dropped.
-    const cream = vinyl(0xfaf3e3, { roughness: 0.8 });
-    const coral = vinyl(0xe5533d);
-    const canvas = vinyl(0xf7b733, { roughness: 0.65, clearcoat: 0.15 });
-    const shoe = (side, mood) => {
-      const b = group(g, [side * 0.5, 0, -0.12], [0, side * 0.42, 0], 1.06);
-      // a sole with round ends, and a stripe around it
-      for (const [w, y, h, m] of [[1, 0.11, 0.2, cream], [1.025, 0.12, 0.05, coral]]) {
-        drum(b, 0.45 * w, 0.45 * w, h, m, [0, y, 0.34]);
-        drum(b, 0.37 * w, 0.37 * w, h, m, [0, y, -0.38]);
-        put(b, new CylinderGeometry(0.585 * w, 0.585 * w, h, 4, 1, false, Math.PI / 4), m, [0, y, -0.02], { scale: [0.99, 1, 0.9] });
-      }
-      // a big round toe, the instep, and the ankle behind it
-      ball(b, 0.44, canvas, [0, 0.42, 0.34], { scale: [0.98, 0.88, 1] });
-      ball(b, 0.4, canvas, [0, 0.58, 0.02], { scale: [0.92, 1.05, 1.05], rot: [-0.5, 0, 0] });
-      lathe(b, [[0, 0.2], [0.38, 0.2], [0.385, 0.5], [0.33, 0.85], [0.31, 1.1], [0.34, 1.34], [0, 1.34]], canvas, [0, 0, -0.36]);
-      box(b, [0.1, 0.5, 0.06], 0.025, coral, [0, 0.95, -0.7]); // heel tab
-      // the collar, brimming over
-      ring(b, 0.31, 0.075, cream, [0, 1.35, -0.36], { rot: [Math.PI / 2, 0, 0] });
-      ball(b, 0.31, sweat(), [0, 1.37, -0.36], { scale: [1, 0.28, 1] });
-      box(b, [0.3, 0.42, 0.09], 0.04, cream, [0, 1.3, 0.0], { rot: [0.22, 0, 0] }); // tongue
-      for (const [y, z, w] of [[1.08, 0.02, 0.17], [0.97, 0.12, 0.2], [0.86, 0.24, 0.22]]) {
-        for (const s of [-1, 1]) limb(b, [[s * -w, y - 0.06, z - 0.02], [0, y + 0.01, z + 0.07], [s * w, y + 0.05, z - 0.04]], 0.028, cream);
-      }
-      ball(b, 0.45, cream, [0, 0.23, 0.35], { scale: [0.99, 0.34, 1] }); // rubber toe
-      const f = group(b, [0, 0, 0.34], [0, side * -0.3, 0]);
-      face(f, { y: 0.57, z: 0.437, gap: 0.16, r: 0.075, bend: 0.45, mood, mouthY: 0.14, mouthW: 0.09 });
-      drop(b, 0.13, [side * 0.3, 0.72, 0.6], 0);
-      drop(b, 0.16, [side * 0.36, 1.08, -0.2], 0);
+    // Two running shoes full of sweat, tied together so nobody gets dropped.
+    const mesh = vinyl(0xff7f3f, { roughness: 0.75, clearcoat: 0.05 });
+    const foam = vinyl(0xfbf6ea, { roughness: 0.7 });
+    const teal = vinyl(0x178f87, { roughness: 0.6 });
+    const rubber = vinyl(0x2b2a31, { roughness: 0.8 });
+    const step = (a, b, t) => { const k = Math.min(1, Math.max(0, (t - a) / (b - a))); return k * k * (3 - 2 * k); };
+    const bulge = (n, k) => Math.sign(n) * Math.abs(n) ** k;
+    // Outline from above (toe at z = 1) and how far the sole curls up at the ends.
+    const wide = (z) => 0.3 + 0.08 * step(-0.2, 0.5, z);
+    const curl = (z) => 0.16 * step(0.45, 1.15, z) + 0.05 * step(0.6, 1.1, -z);
+    const top = (z) => 0.8 - 0.3 * step(-0.25, 0.45, z); // ankle to toe box
+    const pull = (parent, material, to) => { // reshape a ball
+      const m = ball(parent, 1, material);
+      const v = m.geometry.attributes.position;
+      for (let n = 0; n < v.count; n++) v.setXYZ(n, ...to(v.getX(n), v.getY(n), v.getZ(n)));
+      m.geometry.computeVertexNormals();
     };
-    shoe(-1, 'grin');
-    shoe(1, 'pant');
-    // one lace between them, tied in a bow
-    limb(g, [[-0.5, 1.1, 0.0], [-0.26, 1.04, 0.22], [0, 1.02, 0.28], [0.26, 1.04, 0.22], [0.5, 1.1, 0.0]], 0.036, coral);
-    for (const s of [-1, 1]) {
-      limb(g, [[0, 1.02, 0.3], [s * 0.18, 1.2, 0.34], [s * 0.29, 1.07, 0.34], [s * 0.15, 0.97, 0.33], [0, 1.02, 0.3]], 0.034, coral);
-      limb(g, [[0, 1.02, 0.3], [s * 0.08, 0.86, 0.36], [s * 0.13, 0.7, 0.38]], 0.032, coral);
+    const upper = (x, y, z) => [bulge(x, 0.88) * wide(z), 0.28 + curl(z) + Math.max(-0.1, bulge(y, 0.7) * top(z)), bulge(z, 0.95) * 0.77];
+    const shoe = (side, mood, pos, rot) => {
+      const b = group(g, pos, rot, 1.06);
+      const slab = (y0, y1, w, l, m) => pull(b, m, (x, y, z) => {
+        const heel = 1 + 0.12 * step(0.1, 0.9, -z); // the foam is thicker and flares at the heel
+        return [bulge(x, 0.88) * (wide(z) + w) * heel, (y0 + y1 * heel) / 2 + curl(z) + bulge(y, 0.4) * (y1 * heel - y0) / 2, bulge(z, 0.95) * l - (heel - 1) * 0.3];
+      });
+      slab(0, 0.1, 0.03, 0.8, rubber);
+      slab(0.05, 0.32, 0.06, 0.83, foam);
+      slab(0.17, 0.215, 0.072, 0.845, teal);
+      pull(b, mesh, upper);
+      // heel cup, pull tab, padded collar, and the sweat inside
+      ball(b, 0.3, teal, [0, 0.55, -0.5], { scale: [1.03, 0.95, 0.98] });
+      limb(b, [[0, 0.95, -0.72], [0, 1.16, -0.82], [0, 1.18, -0.68], [0, 1.02, -0.6]], 0.03, teal);
+      ring(b, 0.235, 0.075, teal, [0, 1.02, -0.36], { rot: [Math.PI / 2 - 0.12, 0, 0], scale: [1, 1.32, 1] });
+      ball(b, 0.24, sweat(), [0, 1.03, -0.36], { scale: [1, 0.3, 1.34], rot: [-0.12, 0, 0] });
+      box(b, [0.27, 0.34, 0.08], 0.035, foam, [0, 1.08, 0.02], { rot: [-0.35, 0, 0] }); // tongue
+      for (const [y, z, w] of [[0.98, 0.08, 0.15], [0.91, 0.18, 0.17], [0.85, 0.28, 0.19]]) {
+        for (const k of [-1, 1]) limb(b, [[k * -w, y - 0.07, z - 0.02], [0, y + 0.02, z + 0.02], [k * w, y - 0.03, z - 0.06]], 0.024, foam);
+      }
+      // a zigzag down each side
+      for (const k of [-1, 1]) {
+        limb(b, [[-0.42, 0.62], [-0.2, 0.2], [0.02, 0.55], [0.22, 0.16]].map(([z, y]) => {
+          const [x, py, pz] = upper(k * Math.sqrt(1 - y * y - z * z), y, z);
+          return [x + k * 0.012, py, pz];
+        }), 0.028, foam);
+      }
+      const f = group(b, [0, 0, 0.3], [0, side * -0.18, 0]);
+      face(f, { y: 0.62, z: 0.452, gap: 0.135, r: 0.066, bend: 0.4, mood, mouthY: 0.12, mouthW: 0.085, cheeks: 0xf7a58f });
+      drop(b, 0.13, [side * 0.3, 0.74, 0.44]);
+      drop(b, 0.13, [side * 0.36, 0.92, -0.3]);
+    };
+    shoe(-1, 'grin', [-0.61, 0, -0.06], [0, -0.36, 0]);
+    shoe(1, 'pant', [0.61, 0, -0.06], [0, 0.36, 0]);
+    // one long lace between them, tied in a bow
+    limb(g, [[-0.56, 1.0, 0.1], [-0.3, 0.98, 0.2], [0, 0.82, 0.3], [0.3, 0.98, 0.2], [0.56, 1.0, 0.1]], 0.032, foam);
+    for (const k of [-1, 1]) {
+      limb(g, [[0, 0.82, 0.31], [k * 0.16, 0.98, 0.35], [k * 0.26, 0.86, 0.35], [k * 0.13, 0.76, 0.34], [0, 0.82, 0.31]], 0.03, foam);
+      limb(g, [[0, 0.82, 0.31], [k * 0.06, 0.66, 0.35], [k * 0.1, 0.5, 0.36]], 0.028, foam);
     }
-    ball(g, 0.075, coral, [0, 1.02, 0.32]);
-    for (const [size, pos, t] of [[0.24, [-0.58, 1.86, -0.3], 0.3], [0.16, [-0.24, 2.0, -0.3], -0.1], [0.22, [0.6, 1.9, -0.3], -0.35], [0.15, [0.28, 2.1, -0.3], 0.15], [0.18, [-1.08, 1.46, -0.1], 0.9], [0.18, [1.08, 1.42, -0.1], -0.9]]) drop(g, size, pos, t);
-    ball(g, 0.5, sweat(), [-0.1, 0, 0.5], { scale: [1.6, 0.05, 0.85] });
+    ball(g, 0.062, foam, [0, 0.82, 0.33]);
+    for (const k of [-1, 1]) { // splashing out of both
+      for (const [size, x, y, t] of [[0.25, 0.62, 1.62, 0.1], [0.17, 0.3, 1.5, -0.35], [0.17, 0.94, 1.46, 0.5], [0.13, 0.5, 1.94, 0], [0.16, 1.2, 1.02, 0.95]]) drop(g, size, [k * x, y + (k > 0 ? 0.08 : 0), -0.3], -k * t);
+    }
+    ball(g, 0.5, sweat(), [0, 0, 0.45], { scale: [1.7, 0.05, 0.9] });
   },
 
   traveller(g) {
