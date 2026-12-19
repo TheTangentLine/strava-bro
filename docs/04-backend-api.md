@@ -43,6 +43,8 @@ flowchart LR
 | `GET` | `/api/history` | session | Every closed week's winner, and the all-time tally of wins |
 | `GET` | `/api/members` | session | Everyone in the group: names, sharing, joined date |
 | `GET` | `/api/members/:key/activities` | session | One person's runs and walks this week, if you both share activities |
+| `GET` | `/api/awards` | session | Every award: when you earned it, and who else here has it |
+| `POST` | `/api/awards/seen` | session | Mark awards as looked at, which clears the red number |
 | `GET` | `/api/push` | session | Whether push is set up, the VAPID public key, and your device count |
 | `POST` | `/api/push/subscribe` | session | Save this device's push subscription |
 | `POST` | `/api/push/unsubscribe` | session | Remove a push subscription |
@@ -345,6 +347,16 @@ Sharing activities takes both opt-ins: `share_opt_in` (weekly totals) and `share
 |--------|------|
 | 403 | You don't share your activities (except for your own key), or they don't share theirs |
 | 404 | No one in the group has that key |
+
+### Awards
+
+`GET /api/awards` → `{ "awards": [{ "id": "mvp", "earnedAt": "2026-12-20T14:05:00.000Z", "isNew": true, "friends": ["Sam"] }] }`, one entry for every award in `public/award-list.js`. `earnedAt` is `null` if you don't have it.
+
+`friends` are people in the current room who have it, following the sharing switches: awards from weekly totals and wins when you both share totals, and awards from single activities only when you both share activities too.
+
+`POST /api/awards/seen` `{ "ids": ["mvp"] }` → `{ "newAwards": 0 }`. `GET /api/leaderboard` also returns `newAwards`, the red number on the trophy.
+
+Awards are worked out in `src/awards.js`: after every sync for the ones a week's activities can earn, and when the week closes for wins, Bare Minimum and By a Whisker (its weekend is Saturday and Sunday in `LEADERBOARD_TZ`). Winning counts only in a room with 5 or more people sharing that week (`MIN_TEAM`). Good weeks are 20 Sweat or more, whatever the room's target (`AWARD_SWEAT`). Only Well Done depends on the target: 150% of it, counting targets of 20 or more. In several rooms, the lowest of those counts.
 
 ### Push notifications
 

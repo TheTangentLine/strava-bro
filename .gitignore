@@ -7,3 +7,4 @@ backups/
 *.db
 *.db-shm
 *.db-wal
+tmp/

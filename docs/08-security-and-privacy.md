@@ -50,7 +50,7 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 
 Each room's code is shown to its members on the People screen, so anyone in a room can invite a friend to it. If a code leaks, change it with `npm run room -- code <room> <new code>`: members stay in, and only the new code lets people in.
 
-**Rooms keep people apart.** Your name, sharing switches, streak, votes and winners are per room. People only see each other in a room they're both in: a board, People list, target vote or activity list never shows anyone from another room, and an overtake alert only goes to someone sharing in a room you share in, using your name there. What you share in one room isn't shared in another unless you turn it on there too. Only the owner can create rooms. Anyone in a room can rename it; the People screen shows who did it last.
+**Rooms keep people apart.** Your name, sharing switches, streak, votes and winners are per room. People only see each other in a room they're both in: a board, People list, target vote or activity list never shows anyone from another room, and an overtake alert only goes to someone sharing in a room you share in, using your name there. What you share in one room isn't shared in another unless you turn it on there too. The exception is awards: they belong to your account, so one you won in one room also shows to people you share with in another (without saying which room). Only the owner can create rooms. Anyone in a room can rename it; the People screen shows who did it last.
 
 ## Consent design
 
@@ -63,8 +63,8 @@ Each room's code is shown to its members on the People screen, so anyone in a ro
 
 > **What this app keeps:** your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips "Only You" activities.
 >
-> **Who sees what:** everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals and streak. Your individual activities stay private, unless you also turn on “Show my activities to the group”: then people who turned it on too can see each run and walk (day, sport, distance, time, climb and Sweat, never titles).
+> **Who sees what:** everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals, your streak and the awards they earned you. Your individual activities stay private, unless you also turn on “Show my activities to the group”: then people who turned it on too can see each run and walk (day, sport, distance, time, climb and Sweat, never titles), and the awards you got for single activities. Awards belong to your account, so one you won in another room shows too.
 >
-> **How long:** activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Disconnecting deletes everything straight away.
+> **How long:** activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Awards are kept as a name and a date, never the activity. Disconnecting deletes everything straight away.
 >
 > **Where:** on Cloudflare (Workers and D1), which hosts the app. Cloudflare's own backups of the database expire after 7 days.

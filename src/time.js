@@ -58,3 +58,8 @@ export function currentWeek(timeZone, now = Date.now()) {
   const endLocal = Date.UTC(p.year, p.month - 1, p.day - daysSinceMonday + 7);
   return { start: localToUtc(timeZone, startLocal), end: localToUtc(timeZone, endLocal) };
 }
+
+/** Saturday 00:00 local in a week from currentWeek(), as a UTC instant. */
+export function weekendStart(timeZone, week) {
+  return localToUtc(timeZone, week.end + offsetMs(timeZone, week.end) - 2 * 24 * 60 * 60 * 1000);
+}

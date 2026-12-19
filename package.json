@@ -20,7 +20,8 @@
     "vendor:three": "esbuild scripts/three-entry.js --bundle --format=esm --minify --legal-comments=eof --outfile=public/vendor/three.js",
     "smoke": "node scripts/smoke.js",
     "vapid": "node scripts/vapid.js",
-    "room": "node scripts/room.js"
+    "room": "node scripts/room.js",
+    "awards": "node scripts/render-awards.js"
   },
   "dependencies": {
     "hono": "^5.0.3"

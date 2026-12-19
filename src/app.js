@@ -396,7 +396,7 @@ export function createApp() {
   });
 
   app.get('/api/leaderboard', async (c) => {
-    const { db, config, targets, weekly } = svc(c);
+    const { db, config, targets, weekly, awards } = svc(c);
     const viewerId = c.get('athleteId');
     const m = await roomOf(c);
     const week = currentWeek(config.timeZone);
@@ -407,6 +407,7 @@ export function createApp() {
     ]);
     if (!board) return c.json({ error: 'Not signed in' }, 401);
     board.room = { id: m.roomId, name: m.roomName };
+    board.newAwards = await awards.unseen(viewerId); // the red number on the trophy
     const recap = await weekly.recapFor(viewerId, m.roomId, board.sharing);
     if (target.active) {
       // Progress always counts runs and walks together, whatever sport filter is on. The run and
@@ -421,6 +422,20 @@ export function createApp() {
       });
     }
     return c.json({ ...board, target, recap });
+  });
+
+  // ---------- Awards ----------
+  // Earned per Strava account, not per room. The room only decides whose names you see on them.
+
+  app.get('/api/awards', async (c) => {
+    const m = await roomOf(c);
+    return c.json({ awards: await svc(c).awards.list(c.get('athleteId'), m.roomId) });
+  });
+
+  app.post('/api/awards/seen', async (c) => {
+    const { awards } = svc(c);
+    await awards.markSeen(c.get('athleteId'), body(c).ids);
+    return c.json({ newAwards: await awards.unseen(c.get('athleteId')) });
   });
 
   // ---------- Notifications (Web Push) ----------

@@ -1,4 +1,4 @@
-# SWEAT — Athletic Performance Scoring System
+# SWEAT: Athletic Performance Scoring System
 
 **Created by [ngpnduy](https://github.com/ngpnduy).**
 
@@ -8,9 +8,9 @@
 
 The system is built on three factors:
 
-- **Distance** — how far the activity went.
-- **Speed** — how fast it was done.
-- **Terrain Difficulty** — how hard the ground was.
+- **Distance**: how far the activity went.
+- **Speed**: how fast it was done.
+- **Terrain Difficulty**: how hard the ground was.
 
 The first version supports Walking and Running. It is designed to extend to Cycling, Swimming, Hiking and other sports later.
 
@@ -168,7 +168,7 @@ Using one formula for both removes any reason to relabel a walk as a run to earn
 
 ## 4. Coefficient analysis
 
-### 4.1. Sport Weight — $W_s$
+### 4.1. Sport Weight ($W_s$)
 
 Converts results from different sports into the same Sweat unit.
 
@@ -179,7 +179,7 @@ Converts results from different sports into the same Sweat unit.
 
 When more sports are added, each gets its own parameter set to reflect what performance means in that sport.
 
-### 4.2. Speed Exponent — $\alpha$
+### 4.2. Speed Exponent ($\alpha$)
 
 Sets how much speed affects the score.
 
@@ -204,7 +204,7 @@ With $\alpha=1$ on flat ground, the system has three properties:
 - Same distance, double the speed → double the score.
 - Same time, double the speed → four times the score.
 
-### 4.3. Terrain Difficulty Factor — $F_g$
+### 4.3. Terrain Difficulty Factor ($F_g$)
 
 Adjusts the score by the total height climbed during the activity.
 
@@ -314,7 +314,7 @@ $$
 ### 7.1. World Athletics Scoring Tables of Athletics (2025)
 
 **Organisation:** World Athletics  
-**Document:** [World Athletics Scoring Tables of Athletics — 2025 Edition](https://worldathletics.org/download/download?filename=b3a75258-100e-4915-9eac-7c7760e775a0.pdf&urlslug=World+Athletics+Scoring+Tables+of+Athletics)
+**Document:** [World Athletics Scoring Tables of Athletics, 2025 Edition](https://worldathletics.org/download/download?filename=b3a75258-100e-4915-9eac-7c7760e775a0.pdf&urlslug=World+Athletics+Scoring+Tables+of+Athletics)
 
 ### Summary
 
@@ -329,7 +329,7 @@ World Athletics converts results from many different athletics events onto one p
 
 This is the closest existing reference to the app's goal of **Athletic Performance Scoring**.
 
-### 7.2. Riegel (1981) — Athletic Records and Human Endurance
+### 7.2. Riegel (1981): Athletic Records and Human Endurance
 
 **Author:** Peter S. Riegel  
 **Journal:** American Scientist, 69(3), 285–290.
@@ -352,7 +352,7 @@ Here $k$ is usually taken as about 1.06 when predicting running times.
 
 Note that Riegel's exponent $k$ and Sweat's $\alpha$ mean different things mathematically.
 
-### 7.3. Vickers & Vertosick (2016) — An Empirical Study of Race Times in Recreational Endurance Runners
+### 7.3. Vickers & Vertosick (2016): An Empirical Study of Race Times in Recreational Endurance Runners
 
 **Journal:** BMC Sports Science, Medicine and Rehabilitation, 8, 26.  
 **DOI:** [10.1186/s13102-016-0052-y](https://doi.org/10.1186/s13102-016-0052-y)
@@ -372,7 +372,7 @@ Findings:
 - Gives a basis for studying distance-dependent adjustments.
 - Suggests one fixed parameter set may not suit every distance.
 
-### 7.4. Minetti et al. (2002) — Energy Cost of Walking and Running at Extreme Uphill and Downhill Slopes
+### 7.4. Minetti et al. (2002): Energy Cost of Walking and Running at Extreme Uphill and Downhill Slopes
 
 **Journal:** Journal of Applied Physiology, 93(3), 1039–1046.  
 **DOI:** [10.1152/japplphysiol.01177.2001](https://doi.org/10.1152/japplphysiol.01177.2001)
@@ -391,7 +391,7 @@ Energy cost changed with gradient and had a non-linear relationship with terrain
 
 This study does not validate the linear $F_g$ formula or the value $\lambda=10$ proposed for Sweat.
 
-### 7.5. Hall et al. (2004) — Energy Expenditure of Walking and Running: Comparison with Prediction Equations
+### 7.5. Hall et al. (2004): Energy Expenditure of Walking and Running: Comparison with Prediction Equations
 
 **Journal:** Medicine & Science in Sports & Exercise, 36(12), 2128–2134.  
 **DOI:** [10.1249/01.MSS.0000147584.87788.0E](https://doi.org/10.1249/01.MSS.0000147584.87788.0E)

@@ -134,6 +134,11 @@ for (const [winner, hits] of seasonHistory) {
   seasonWeek = currentWeek(config.timeZone, seasonWeek.start - 1);
 }
 
+// Friends already have some awards. Yours come from your first sync.
+for (const [id, list] of [[2, ['first-sweat', 'mvp', 'pace-five']], [3, ['first-sweat', 'snail']], [5, ['first-sweat', 'mvp', 'mountain', 'ghost']]]) {
+  for (const a of list) db.prepare('INSERT INTO awards (athlete_id, award_id, earned_at, seen_at) VALUES (?, ?, ?, ?)').run(id, a, prevWeek.end, now);
+}
+
 const server = await startHost({ env, port, hostname: lan ? '0.0.0.0' : '127.0.0.1' });
 console.log(`\nDemo running at http://${host}:${port}`);
 console.log('Room codes: demo (Weekend crew), work (Work crew)   (the fake Strava approves you straight away)');

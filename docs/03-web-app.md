@@ -200,6 +200,12 @@ The 👥 button in the board's header opens the current room's **name**, with **
 
 **Someone's activities.** Settings has a second switch under the sharing one: **Show my activities to the group** (off by default, and only available while weekly totals are shared). When you and someone else both have it on, their row gets a › and opens a screen with their week: Sweat, distance, time and activity count, then each run and walk with its day, sport, distance, time, climb and Sweat, and a **View on Strava** link. Titles are never shown to anyone but the owner. Your own row opens what others see of yours. If you haven't turned it on but others have, a note says how many share and where to turn it on. (`GET /api/members/:key/activities`.)
 
+### Awards
+
+The trophy in the board's header opens **Awards**, with a red number for the ones you've earned since you last looked. Each award is a small figure modelled in three.js (`public/awards.js`; names and rules are in `public/award-list.js`). In place of one you haven't earned stands a grey padlock with a face, so nobody sees the figure first: asleep on easy ones, unimpressed on tricky ones, angry on brutal ones. Secret ones also hide their name and rule, and only give a hint.
+
+Tapping one opens it live in 3D: it sways, and you can drag to spin it. An earned one has **Share**, which makes a picture with your name and the date and opens the phone's share sheet (on a computer it saves the file). The shelf is split into Easy, Tricky and Brutal. Its pictures, and the one on the share card, are image files in `public/awards/`, made from the same models with `npm run awards` (run it after changing a model, a name or a level). Without WebGL the picture shows in place of the 3D view.
+
 ### Sweat vs time / Distance vs time
 
 Its own screen, opened from the link at the bottom of the standings (shown when at least two people sharing are active this week). What goes up the side follows the tab you came from: **Sweat vs time** from the Sweat tab, **Distance vs time** from Distance or Time. The screen has the All/Run/Walk chips (shared with the board). It's an SVG scatter plot: moving time across, Sweat or distance up, one dot per person. Your dot is lime and bigger, everyone else's grey, so identity never depends on colour alone: names sit next to the dots where they fit (right, left, above or below, otherwise left off). Higher and further left means more Sweat an hour, or a faster pace.

@@ -245,6 +245,24 @@ The room code of room 1 is filled in the first time someone signs in or joins, f
 
 `migrations/0010_room_rename.sql` adds `rooms.renamed_by` (athlete id) and `rooms.renamed_at`: anyone in a room can rename it from the People screen, and People says who did last. The name is looked up in `room_members`, so it disappears if that person leaves.
 
+`migrations/0011_awards.sql` adds awards. They belong to the Strava account, not to a room:
+
+```sql
+CREATE TABLE awards (
+  athlete_id INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  award_id   TEXT    NOT NULL,   -- see public/award-list.js
+  earned_at  INTEGER NOT NULL,
+  seen_at    INTEGER,            -- NULL until they open Awards: the red number on the icon
+  PRIMARY KEY (athlete_id, award_id)
+);
+ALTER TABLE athletes ADD COLUMN sweat_streak INTEGER NOT NULL DEFAULT 0;  -- closed weeks in a row with 20+ Sweat
+ALTER TABLE athletes ADD COLUMN sweat_misses INTEGER NOT NULL DEFAULT 0;  -- closed weeks in a row without
+```
+
+Only the award's id and dates are kept, never the activity that earned it. An award stays even if that activity is later deleted.
+
+`migrations/0012_bare_minimum.sql` adds `athletes.bare_streak`: closed weeks in a row between 20.0 and 20.9 Sweat, for Bare Minimum.
+
 ## Mapping Strava fields to columns
 
 | Column | Strava field (`SummaryActivity` / `DetailedActivity`) | Notes |

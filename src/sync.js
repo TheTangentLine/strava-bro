@@ -9,7 +9,7 @@ export const SESSION_IDLE_MS = 180 * DAY_MS;
 export const CACHE_LIMIT_MS = 7 * DAY_MS;
 export const INVITE_WINDOW_MS = 60 * 60 * 1000;
 
-/** Subrequests one athlete's catch-up can use: token read, refresh (3), list, check, batch. */
+/** Subrequests one athlete's catch-up can use: token read, refresh (3), list, check, batch, awards (2). */
 export const CALLS_PER_SYNC = 10;
 
 /** Maps a Strava activity to a row, or null if it must not be stored (private, or not a run or walk). */
@@ -64,7 +64,7 @@ export function upsertActivities(db, rows) {
   return out;
 }
 
-export function createSync({ config, db, strava, overtakes = null, log = console }) {
+export function createSync({ config, db, strava, overtakes = null, awards = null, log = console }) {
   const week = () => currentWeek(config.timeZone);
   const athleteExists = async (id) => !!(await db.one('SELECT 1 AS ok FROM athletes WHERE id = ?', id));
   const deleteActivity = (id, athleteId) =>
@@ -100,6 +100,7 @@ export function createSync({ config, db, strava, overtakes = null, log = console
       ...upsertActivities(db, rows),
       db.stmt('UPDATE athletes SET last_sync_at = ? WHERE id = ?', Date.now(), athleteId),
     ]);
+    await awards?.check(athleteId, w);
     if (before !== null) await checkOvertakes(athleteId, before, w);
     return rows.length;
   }
@@ -158,6 +159,7 @@ export function createSync({ config, db, strava, overtakes = null, log = console
       if (!(await athleteExists(athleteId))) return;
       const before = overtakes ? await overtakes.distanceBefore(athleteId, w) : null;
       await db.batch(upsertActivities(db, [row]));
+      await awards?.check(athleteId, w);
       if (before !== null) await checkOvertakes(athleteId, before, w);
     } else {
       await deleteActivity(objectId, athleteId);

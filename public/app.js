@@ -5,6 +5,7 @@ import {
   rankEntries, gapLine, initials, hueFromKey, weekRangeLabel, timeAgo, weekdayLabel,
   formatGoal, goalProgress, formatSweat,
 } from './format.js';
+import { AWARDS, TIERS } from './award-list.js';
 
 const METRICS = [
   ['sweat', 'Sweat'],
@@ -45,6 +46,7 @@ let boardRequest = 0;
 // ---------- 3D (optional: the app works without WebGL) ----------
 
 const scene3d = import('./scene.js').catch(() => null);
+let awardStudio = null; // the 3D view of an award, made the first time one opens
 const podiumHost = document.createElement('div'); // kept across renders so its WebGL context survives
 podiumHost.className = 'podium-stage';
 podiumHost.setAttribute('aria-hidden', 'true');
@@ -387,6 +389,10 @@ function renderBoard() {
         onclick: refresh,
       }, '↻'),
       h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Weekly winners', onclick: renderHistory }, calendarIcon()),
+      h('button', {
+        class: 'icon-button', type: 'button', onclick: renderAwards,
+        'aria-label': b?.newAwards ? `Awards, ${b.newAwards} new` : 'Awards',
+      }, trophyIcon(), b?.newAwards > 0 && h('span', { class: 'badge', 'aria-hidden': 'true' }, b.newAwards)),
       h('button', { class: 'icon-button', type: 'button', 'aria-label': 'People in the group', onclick: renderMembers }, peopleIcon()),
       h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Settings', onclick: renderSettings }, '⚙')));
 
@@ -1087,6 +1093,181 @@ function renderChart() {
       h('p', { class: 'muted' }, 'The chart needs at least two dots.'))));
 }
 
+// ---------- Awards ----------
+
+function trophyIcon() {
+  return svg('svg', { viewBox: '0 0 24 24', width: '21', height: '21', 'aria-hidden': 'true', class: 'people-icon' },
+    svg('path', { d: 'M7.5 4h9v5.5a4.5 4.5 0 0 1-9 0z' }),
+    svg('path', { d: 'M7.5 5.5H4.2c0 3 1.2 4.8 3.7 5.2M16.5 5.5h3.3c0 3-1.2 4.8-3.7 5.2' }),
+    svg('path', { d: 'M12 14v3.5M8.5 20.5h7M9.8 20.5c0-1.8 1-3 2.2-3s2.2 1.2 2.2 3' }));
+}
+
+/** The 3D view, loaded when it's first needed. Null without WebGL: the picture stays. */
+async function getAwardStudio() {
+  try {
+    awardStudio ??= (await import('./awards.js')).createAwardStudio();
+    return awardStudio;
+  } catch {
+    return null;
+  }
+}
+
+const awardName = (award, earned) => (earned || !award.hint ? award.name : '???');
+const awardDate = (iso, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(iso).toLocaleDateString(undefined, opts);
+/** Image files made from the 3D models (npm run awards). */
+const awardPicture = (award, earned) => `/awards/${earned ? '' : 'locked-'}${award.id}.webp`;
+const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+async function renderAwards() {
+  const body = h('div', { class: 'card center' }, h('div', { class: 'spinner', role: 'status', 'aria-label': 'Loading' }));
+  const back = () => { renderBoard(); if (!state.board) loadBoard(); };
+  show('awards', h('main', { class: 'screen settings awards' },
+    h('header', { class: 'board-header' },
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Back', onclick: back }, '‹'),
+      h('h1', null, 'Awards'),
+      h('span', { class: 'icon-spacer' })),
+    body));
+
+  let data;
+  try {
+    data = await api('/api/awards');
+  } catch (err) {
+    if (err.handled || !body.isConnected) return;
+    body.replaceWith(h('p', { class: 'error card' }, isNetworkError(err) ? "You're offline." : err.message));
+    return;
+  }
+  if (!body.isConnected) return;
+
+  const mine = new Map(data.awards.map((a) => [a.id, a]));
+  const tiles = AWARDS.map((award) => {
+    const got = mine.get(award.id) ?? { earnedAt: null, isNew: false, friends: [] };
+    const earned = !!got.earnedAt;
+    const name = awardName(award, earned);
+    return {
+      award, earned,
+      node: h('button', {
+        class: `award-tile${earned ? ' earned' : ''}`, type: 'button', onclick: () => renderAward(award, got),
+        'aria-label': `${name}, ${earned ? `earned${got.isNew ? ', new' : ''}` : 'locked'}`,
+      }, h('span', { class: 'award-picture' }, h('img', { src: awardPicture(award, earned), alt: '', width: '320', height: '320' })),
+      h('span', { class: 'award-name' }, name), got.isNew && h('span', { class: 'badge new-badge' }, 'New')),
+    };
+  });
+  const count = tiles.filter((t) => t.earned).length;
+  body.replaceWith(
+    h('p', { class: 'muted awards-count' }, count ? `${count} of ${AWARDS.length} earned` : `None of ${AWARDS.length} yet. Tap one to see how to get it.`),
+    ...TIERS.map(([tier, label]) => {
+      const list = tiles.filter((t) => t.award.tier === tier);
+      return h('section', { class: 'award-section' },
+        h('h2', null, label, h('span', { class: 'muted' }, `${list.filter((t) => t.earned).length} of ${list.length}`)),
+        h('div', { class: 'award-grid' }, list.map((t) => t.node)));
+    }));
+
+  // They've been seen now: clear the number. If this fails it just stays until next time.
+  const fresh = data.awards.filter((a) => a.isNew).map((a) => a.id);
+  if (fresh.length) {
+    api('/api/awards/seen', { method: 'POST', body: { ids: fresh } })
+      .then(({ newAwards }) => { if (state.board) state.board.newAwards = newAwards; })
+      .catch(() => {});
+  }
+}
+
+/** One award, live in 3D, with how to get it and (once earned) Share. */
+async function renderAward(award, got) {
+  const earned = !!got.earnedAt;
+  const name = awardName(award, earned);
+  const host = h('div', { class: 'award-stage' }, h('img', { src: awardPicture(award, earned), alt: '' })); // until the 3D is ready
+  const shareButton = earned && h('button', { class: 'button', type: 'button', disabled: true }, 'Share');
+  const friends = got.friends.length > 4 ? [...got.friends.slice(0, 3), `${got.friends.length - 3} more`] : got.friends;
+  show('award', h('main', { class: 'screen settings award' },
+    h('header', { class: 'board-header' },
+      h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Back', onclick: renderAwards }, '‹'),
+      h('span', null),
+      h('span', { class: 'icon-spacer' })),
+    host,
+    h('section', { class: 'card stack award-text' },
+      h('h1', null, name),
+      h('p', { class: 'muted' }, earned || !award.hint ? award.how : award.hint),
+      earned ? h('p', { class: 'award-earned' }, `Earned ${awardDate(got.earnedAt)}`) : h('p', { class: 'muted' }, 'Not earned yet'),
+      friends.length > 0 && h('p', { class: 'muted small' }, `${joinNames(friends)} ${got.friends.length === 1 ? 'has' : 'have'} it${earned ? ' too' : ''}.`),
+      shareButton)));
+
+  if (earned) {
+    // Made before the tap: phones only open the share sheet straight from one.
+    shareCard(award, got).then((card) => {
+      shareButton.disabled = false;
+      shareButton.addEventListener('click', () => shareFile(card, award));
+    }).catch(() => { shareButton.textContent = "Couldn't make the picture"; });
+  }
+  const studio = await getAwardStudio();
+  if (!studio || !host.isConnected) return;
+  try {
+    leaveScreen = studio.mount(host, award, { earned });
+  } catch { /* the picture stays */ }
+}
+
+/** Has anything been drawn over the card's background where the figure goes? */
+function figureDrawn(c, background) {
+  const { data } = c.getImageData(240, 250, 600, 600);
+  let drawn = 0;
+  for (let i = 0; i < data.length; i += 4 * 97) { // a sample is enough
+    if (Math.abs(data[i] - background[0]) + Math.abs(data[i + 1] - background[1]) + Math.abs(data[i + 2] - background[2]) > 24) drawn++;
+  }
+  return drawn > 300;
+}
+
+/** The picture you share: the award, your name and the date, on a plain card. */
+async function shareCard(award, got) {
+  const [w, hgt] = [1080, 1350];
+  const canvas = h('canvas', { width: w, height: hgt });
+  const c = canvas.getContext('2d', { willReadFrequently: true });
+  const font = (size, weight = 700) => `${weight} ${size}px -apple-system, "SF Pro Display", system-ui, sans-serif`;
+  const fit = (text, size, max, weight) => {
+    let s = size;
+    do c.font = font(s, weight); while (c.measureText(text).width > max && (s -= 2) > 20);
+  };
+  c.fillStyle = '#e9e3d5';
+  c.fillRect(0, 0, w, hgt);
+  const img = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('No picture'));
+    el.src = awardPicture(award, true);
+  });
+  // iPhones can say an image is ready and still draw nothing at first, so look, and try again.
+  for (let tries = 0; ; tries++) {
+    c.drawImage(img, 40, 30, 1000, 1000);
+    if (figureDrawn(c, [0xe9, 0xe3, 0xd5])) break;
+    if (tries === 20) throw new Error('The picture stayed empty');
+    await wait(100);
+  }
+  c.fillStyle = '#1b1b1e';
+  fit(award.name, 100, w - 160, 800);
+  c.fillText(award.name, 80, 1110);
+  c.fillStyle = '#55504a';
+  fit(award.how, 42, w - 160, 500);
+  c.fillText(award.how, 80, 1175);
+  c.fillStyle = '#1b1b1e';
+  c.font = font(40);
+  c.fillText(state.me?.nickname ?? '', 80, 1285);
+  c.textAlign = 'right';
+  c.fillText(awardDate(got.earnedAt), w - 80, 1285);
+  const blob = await new Promise((r) => { canvas.toBlob(r, 'image/png'); });
+  return { file: new File([blob], `${award.id}.png`, { type: 'image/png' }), url: canvas.toDataURL('image/png') };
+}
+
+async function shareFile({ file, url }, award) {
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+    } catch (err) {
+      if (err.name !== 'AbortError') toast("Couldn't open sharing.");
+    }
+    return;
+  }
+  h('a', { href: url, download: `${award.id}.png` }).click(); // computers: save it
+  toast('Saved the picture.');
+}
+
 // ---------- Winners (weekly history) ----------
 
 function calendarIcon() {
@@ -1527,9 +1708,9 @@ function renderSettings() {
       h('p', null, h('strong', null, 'What this app keeps: '),
         "your Strava sign-in tokens, the name you chose, and this week's runs and walks (sport, start time, distance, moving time, elevation gain, title). It doesn't keep rides or other sports, maps, routes, heart rate or photos, and it skips “Only You” activities."),
       h('p', null, h('strong', null, 'Who sees what: '),
-        'everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals and streak. Your individual activities stay private, unless you also turn on “Show my activities to the group”: then people who turned it on too can see each run and walk (day, sport, distance, time, climb and Sweat, never titles).'),
+        'everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals, your streak and the awards they earned you. Your individual activities stay private, unless you also turn on “Show my activities to the group”: then people who turned it on too can see each run and walk (day, sport, distance, time, climb and Sweat, never titles), and the awards you got for single activities. Awards belong to your account, so one you won in another room shows too.'),
       h('p', null, h('strong', null, 'How long: '),
-        "activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Disconnecting deletes everything straight away."),
+        "activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Awards are kept as a name and a date, never the activity. Disconnecting deletes everything straight away."),
       h('p', null, h('strong', null, 'Where: '),
         "on Cloudflare (Workers and D1), which hosts the app. Cloudflare's own backups of the database expire after 7 days.")),
     h('footer', { class: 'footer' },

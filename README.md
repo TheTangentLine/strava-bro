@@ -72,6 +72,14 @@ Tap a name with › to see their runs and walks this week: day, sport, distance,
 
 <p align="center"><img src="docs/screenshots/person.jpg" width="300" alt="One person's week: Sweat, distance, time and activity count, then each run with its stats"></p>
 
+### Awards
+
+Fourteen awards to collect, from First Sweat to GOAT. A padlock guards the ones you haven't earned (the grumpier it looks, the harder the award), and a few are secret until you earn them. A red number on the trophy says you've got a new one. Open it to spin it in 3D, or share it as a picture.
+
+<p align="center"><img src="docs/screenshots/awards.jpg" width="300" alt="Awards screen: earned awards in colour, grey padlocks with faces guarding the rest"></p>
+
+<p align="center"><img src="docs/screenshots/award.jpg" width="300" alt="The First Sweat award: a sweating bamboo figure on a wooden base, with a Share button"></p>
+
 ### Rooms
 
 One app, several rooms: tap the room name above **This week** to switch, join another room with its code, or leave one. Each room has its own board, target, votes and winners, and you pick your name and what you share in each. Your runs count in every room you're in. Only the owner creates rooms (`npm run room -- create "Name"`, see [Deployment](docs/07-deployment.md)).

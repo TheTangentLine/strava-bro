@@ -29,7 +29,7 @@ export function setMotionPreference(pref) {
   motionListeners.forEach((fn) => fn());
 }
 
-function makeRenderer(canvas, { alpha = false } = {}) {
+export function makeRenderer(canvas, { alpha = false } = {}) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha, powerPreference: 'low-power' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = SRGBColorSpace;
@@ -43,7 +43,7 @@ function makeRenderer(canvas, { alpha = false } = {}) {
  * With Reduce Motion on it doesn't animate: it draws one still frame, and again on redraw().
  * Returns { stop, redraw }. Call redraw() whenever something on screen changes.
  */
-function loop(frame) {
+export function loop(frame) {
   let raf = 0;
   let elapsed = 0;
   let last = 0;
