@@ -78,7 +78,7 @@ Fourteen awards to collect, from First Sweat to GOAT. A padlock guards the ones 
 
 <p align="center"><img src="docs/screenshots/awards.jpg" width="300" alt="Awards screen: earned awards in colour, grey padlocks with faces guarding the rest"></p>
 
-<p align="center"><img src="docs/screenshots/award.jpg" width="300" alt="The First Sweat award: a sweating bamboo figure on a wooden base, with a Share button"></p>
+<p align="center"><img src="docs/screenshots/award.jpg" width="300" alt="The First Sweat award: a sweating bamboo figure on a wooden base, with Save or share and Copy image buttons"></p>
 
 ### Rooms
 

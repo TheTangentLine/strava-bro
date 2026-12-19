@@ -204,7 +204,7 @@ The 👥 button in the board's header opens the current room's **name**, with **
 
 The trophy in the board's header opens **Awards**, with a red number for the ones you've earned since you last looked. Each award is a small figure modelled in three.js (`public/awards.js`; names and rules are in `public/award-list.js`). In place of one you haven't earned stands a grey padlock with a face, so nobody sees the figure first: asleep on easy ones, unimpressed on tricky ones, angry on brutal ones. Secret ones also hide their name and rule, and only give a hint.
 
-Tapping one opens it live in 3D: it sways, and you can drag to spin it. An earned one has **Share**, which makes a picture with your name and the date and opens the phone's share sheet (on a computer it saves the file). The shelf is split into Easy, Tricky and Brutal. Its pictures, and the one on the share card, are image files in `public/awards/`, made from the same models with `npm run awards` (run it after changing a model, a name or a level). Without WebGL the picture shows in place of the 3D view.
+Tapping one opens it live in 3D: it sways, and you can drag to spin it. An earned one makes a picture with your name and the date. On a phone, **Save or share** opens the share sheet, where **Save Image** puts it in Photos (a web app can't do that by itself); on a computer, **Save picture** downloads it. **Copy image** copies it to paste in a chat, where the browser allows it. The shelf is split into Easy, Tricky and Brutal. Its pictures, and the one on the share card, are image files in `public/awards/`, made from the same models with `npm run awards` (run it after changing a model, a name or a level). Without WebGL the picture shows in place of the 3D view.
 
 ### Sweat vs time / Distance vs time
 

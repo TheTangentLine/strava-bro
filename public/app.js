@@ -1176,7 +1176,8 @@ async function renderAward(award, got) {
   const earned = !!got.earnedAt;
   const name = awardName(award, earned);
   const host = h('div', { class: 'award-stage' }, h('img', { src: awardPicture(award, earned), alt: '' })); // until the 3D is ready
-  const shareButton = earned && h('button', { class: 'button', type: 'button', disabled: true }, 'Share');
+  const saveButton = earned && h('button', { class: 'button', type: 'button', disabled: true }, usesShareSheet() ? 'Save or share' : 'Save picture');
+  const copyButton = earned && canCopyImages() && h('button', { class: 'button secondary', type: 'button', disabled: true }, 'Copy image');
   const friends = got.friends.length > 4 ? [...got.friends.slice(0, 3), `${got.friends.length - 3} more`] : got.friends;
   show('award', h('main', { class: 'screen settings award' },
     h('header', { class: 'board-header' },
@@ -1189,14 +1190,21 @@ async function renderAward(award, got) {
       h('p', { class: 'muted' }, earned || !award.hint ? award.how : award.hint),
       earned ? h('p', { class: 'award-earned' }, `Earned ${awardDate(got.earnedAt)}`) : h('p', { class: 'muted' }, 'Not earned yet'),
       friends.length > 0 && h('p', { class: 'muted small' }, `${joinNames(friends)} ${got.friends.length === 1 ? 'has' : 'have'} it${earned ? ' too' : ''}.`),
-      shareButton)));
+      saveButton,
+      copyButton)));
 
   if (earned) {
     // Made before the tap: phones only open the share sheet straight from one.
     shareCard(award, got).then((card) => {
-      shareButton.disabled = false;
-      shareButton.addEventListener('click', () => shareFile(card, award));
-    }).catch(() => { shareButton.textContent = "Couldn't make the picture"; });
+      saveButton.disabled = false;
+      saveButton.addEventListener('click', () => savePicture(card));
+      if (!copyButton) return;
+      copyButton.disabled = false;
+      copyButton.addEventListener('click', () => copyPicture(card));
+    }).catch(() => {
+      saveButton.textContent = "Couldn't make the picture";
+      if (copyButton) copyButton.remove();
+    });
   }
   const studio = await getAwardStudio();
   if (!studio || !host.isConnected) return;
@@ -1255,17 +1263,37 @@ async function shareCard(award, got) {
   return { file: new File([blob], `${award.id}.png`, { type: 'image/png' }), url: canvas.toDataURL('image/png') };
 }
 
-async function shareFile({ file, url }, award) {
-  if (navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file] });
-    } catch (err) {
-      if (err.name !== 'AbortError') toast("Couldn't open sharing.");
-    }
+/**
+ * Phones: the share sheet, which is the only way a web app can reach Photos ("Save Image").
+ * Computers save the file: their share menus often have no way to.
+ */
+function usesShareSheet() {
+  const probe = new File([''], 'award.png', { type: 'image/png' });
+  return matchMedia('(pointer: coarse)').matches && !!navigator.canShare?.({ files: [probe] });
+}
+
+const canCopyImages = () => !!navigator.clipboard?.write && typeof ClipboardItem !== 'undefined';
+
+async function savePicture({ file, url }) {
+  if (!usesShareSheet()) {
+    h('a', { href: url, download: file.name }).click();
+    toast('Saved to your downloads.');
     return;
   }
-  h('a', { href: url, download: `${award.id}.png` }).click(); // computers: save it
-  toast('Saved the picture.');
+  try {
+    await navigator.share({ files: [file] });
+  } catch (err) {
+    if (err.name !== 'AbortError') toast("Couldn't open sharing."); // AbortError: they closed it
+  }
+}
+
+async function copyPicture({ file }) {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]);
+    toast('Copied. Paste it in a chat.');
+  } catch {
+    toast("Couldn't copy it. Save it instead.");
+  }
 }
 
 // ---------- Winners (weekly history) ----------

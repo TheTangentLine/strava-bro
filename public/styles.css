@@ -685,7 +685,8 @@ input[type="text"]:focus { outline: none; border-color: rgb(255 255 255 / 0.45);
   left: 50%;
   bottom: calc(env(safe-area-inset-bottom) + 20px);
   transform: translateX(-50%);
-  background: var(--glass-strong);
+  width: max-content;
+  background: rgb(58 58 62 / 0.97); /* nearly solid: it can land on top of a button */
   color: var(--text);
   padding: 12px 20px;
   border-radius: 999px;
