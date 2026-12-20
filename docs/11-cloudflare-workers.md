@@ -98,9 +98,9 @@ Every `fetch` to Strava **and every D1 query** in one invocation counts toward 5
 | Cron: catch-up, **6 athletes** | 6 to 12 | about 18 | about 30 | Yes, with headroom |
 | Cron: catch-up, 10 athletes, all needing a refresh | 20 | about 30 | about 50 | **Too close** |
 
-**Rule:** the catch-up cron processes athletes **in batches** under a fixed budget of 35 calls, oldest `last_sync_at` first, and only athletes not synced for `RECONCILE_HOURS` (6). It stops when the budget is used, and the next run carries on. It runs **hourly**, so even a large group is fully re-synced every 6 hours. See [section 6](#6-background-jobs-cron-triggers).
+**Rule:** the catch-up cron processes athletes **in batches** under a fixed budget of 35 calls, oldest `last_sync_at` first, and only athletes not synced for `RECONCILE_HOURS` (6). It stops when the budget is used, and the next run carries on. It runs **every 15 minutes**, so even a large group is fully re-synced every 6 hours. See [section 6](#6-background-jobs-cron-triggers).
 
-The code counts every D1 call and every Strava `fetch` on a per-invocation counter (`db.budget.used`, in `src/db.js` and `src/strava.js`). A batch counts as one per statement. Activities are written 9 to a statement (99 bound parameters, under D1's 100), so a 100-activity week is 12 insert statements, not 100. Any invocation that uses 40 or more logs a warning.
+The code counts every D1 call and every Strava `fetch` on a per-invocation counter (`db.budget.used`, in `src/db.js` and `src/strava.js`). A batch counts as one per statement. Activities are written 8 to a statement (96 bound parameters, under D1's 100), so a 100-activity week is 13 insert statements, not 100. Any invocation that uses 40 or more logs a warning.
 
 If you ever outgrow the free plan, Workers Paid ($5 a month) raises subrequests to 10,000, CPU time to 30 s, and Time Travel to 30 days.
 
@@ -182,10 +182,10 @@ The self-hosted Node version (Express, `better-sqlite3` in production, systemd) 
     }
   ],
 
-  // Times are UTC. The first must match PURGE_CRON in src/jobs.js; the second runs the
-  // catch-up (and a purge), a few athletes per run within the subrequest budget.
+  // Every 15 minutes: close the week if it ended, purge old data, and re-sync anyone overdue.
+  // Must match CRON in src/jobs.js.
   "triggers": {
-    "crons": ["*/15 * * * *", "0 * * * *"]
+    "crons": ["*/15 * * * *"]
   },
 
   // Not secret. Secrets (STRAVA_CLIENT_SECRET, STRAVA_WEBHOOK_VERIFY_TOKEN, optional INVITE_CODE)
@@ -193,7 +193,7 @@ The self-hosted Node version (Express, `better-sqlite3` in production, systemd) 
   "vars": {
     "BASE_URL": "https://weekly-leaderboard.example.workers.dev",
     "STRAVA_CLIENT_ID": "",
-    "LEADERBOARD_TZ": "Australia/Brisbane",
+    "LEADERBOARD_TZ": "Asia/Ho_Chi_Minh",   // the zone furthest behind, so everyone gets their whole Sunday
     "STRAVA_SUBSCRIPTION_ID": "", // fill in after `npm run webhook:create`, then deploy again
     "RECONCILE_HOURS": "6",
     "VAPID_PUBLIC_KEY": "" // optional, from `npm run vapid`
@@ -273,7 +273,7 @@ Responses from the Worker (API, callback pages) set the same security headers in
 | `db.transaction(fn)` | `DB.batch([stmt, stmt, …])` | D1 has no interactive transactions. A batch runs as one transaction: all or nothing. |
 | Express 5 | [Hono](https://hono.dev) (small, Express-like, made for Workers) | Express needs Node's HTTP server |
 | `express.static` | Static assets plus `_headers` | Served by Cloudflare, not the Worker |
-| `setInterval` timers | `scheduled()` with two crons | Workers don't run between requests |
+| `setInterval` timers | `scheduled()` with one cron | Workers don't run between requests |
 | Promise-chain webhook queue | `ctx.waitUntil(handleEvent(e))` per request | No long-lived process to hold a queue |
 | In-memory `refreshing` map | Lock row in D1 | Requests can run in different isolates at the same time |
 | In-memory invite failure list | `invite_failures` table | Same reason |
@@ -513,17 +513,16 @@ flowchart TB
     P --> P5["Delete invite_failures older than 1 hour"]
     P --> P6["Delete weekly_results 2 days after their week"]
 
-    C6(["Cron 0 * * * * (hourly)"]) --> P
-    C6 --> R["reconcileSome(budget 35)"]
+    C15 --> R["reconcileSome(budget 35)"]
     R --> R1["Athletes not synced for RECONCILE_HOURS,<br/>oldest last_sync_at first"]
-    R1 --> R2{"10 calls left<br/>in the budget?<br/>(5 to 9 used each)"}
+    R1 --> R2{"12 calls left<br/>in the budget?<br/>(5 to 9 used each)"}
     R2 -- "yes" --> R3["syncAthlete(id)<br/>errors logged, carry on"]
     R3 --> R2
     R2 -- "no" --> R4["Stop. The next run picks up the rest."]
 ```
 
-- Cron times are **UTC**. "Every 15 minutes" and "hourly" don't depend on time zone. The week boundary still comes from `LEADERBOARD_TZ` in `currentWeek()`.
-- `runScheduled(cron, env)` in `src/jobs.js` first closes last week if Monday has passed (`closeWeekIfNeeded`: results, streaks, recap push; once per week, claimed in `app_state`), then purges. Any cron other than `*/15 * * * *` (`PURGE_CRON`) then runs the catch-up. If you change the first cron in `wrangler.jsonc`, change `PURGE_CRON` too (a unit test checks they match).
+- Cron times are **UTC**. "Every 15 minutes" doesn't depend on time zone. The week boundary still comes from `LEADERBOARD_TZ` in `currentWeek()`.
+- `runScheduled(cron, env)` in `src/jobs.js` first closes last week if Monday has passed (`closeWeekIfNeeded`: results, streaks, recap push; once per week, claimed in `app_state`), then purges, then runs the catch-up. If you change the cron in `wrangler.jsonc`, change `CRON` too (a unit test checks they match).
 - An athlete whose tokens no longer work (for example, they revoked access while a webhook was missed) fails every run and stays first in line. That costs one slot per run until a deauthorisation webhook or a new sign-in sorts it out.
 - A cron has no client waiting for it, but it still has the same CPU and subrequest limits.
 - **Webhook gaps** (Strava gave up during an outage) are much rarer than at home, because the Worker is always reachable. The catch-up stays as a safety net and for missed events.

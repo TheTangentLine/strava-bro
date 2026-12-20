@@ -34,7 +34,9 @@ export function awardsFromActivities(activities, { streak = 0, misses = 0, targe
   // Over 25 km/h is a car or a bike, as for Sweat.
   const real = activities.map((a) => ({ ...a, movingTime: a.moving_time })).filter((a) => a.movingTime > 0 && !tooFast(a));
   const beforeRooster = (a) => {
-    const { hour, minute } = localParts(timeZone, a.start_date);
+    // On their own clock: the board's time zone may be another one.
+    const { hour, minute } = a.utc_offset == null
+      ? localParts(timeZone, a.start_date) : localParts('UTC', a.start_date + a.utc_offset * 1000);
     return hour * 60 + minute < 5 * 60 + 30;
   };
   if (real.some((a) => isWalk(a) && a.distance >= 10_000)) out.push('snail');
@@ -107,15 +109,15 @@ export function awardsFromWeek(sweat, { streak = 0, misses = 0, bare = 0, weeken
 
 /**
  * Awards for winning a room's closed week: [[athleteId, awardId]]. `shared` is everyone who
- * shared, with their distance. `earlier` is that room's two weeks before: [{ size, winners }].
+ * shared, with their Sweat: the most wins. `earlier` is that room's two weeks before: [{ size, winners }].
  */
 export function awardsFromWin(shared, earlier = []) {
   if (shared.length < MIN_TEAM) return [];
-  const sorted = [...shared].sort((a, b) => b.distance - a.distance);
-  const best = sorted[0].distance;
+  const sorted = [...shared].sort((a, b) => b.sweat - a.sweat);
+  const best = sorted[0].sweat;
   if (!(best > 0)) return [];
   const out = [];
-  for (const { id } of sorted.filter((r) => r.distance === best)) {
+  for (const { id } of sorted.filter((r) => r.sweat === best)) {
     out.push([id, 'mvp']);
     if (earlier.length === 2 && earlier.every((w) => w.size >= MIN_TEAM && w.winners.has(id))) out.push([id, 'three-peat']);
   }
@@ -149,7 +151,7 @@ export function createAwards({ config, db, log = console }) {
                (SELECT MIN(t.sweat_value) FROM targets t JOIN room_members m ON m.room_id = t.room_id
                  WHERE m.athlete_id = a.id AND t.status = 'active' AND t.sweat_value >= ${AWARD_SWEAT}) AS target,
                (SELECT GROUP_CONCAT(country) FROM award_countries WHERE athlete_id = a.id) AS countries,
-               act.sport_type, act.start_date, act.distance, act.moving_time, act.elevation, act.country,
+               act.sport_type, act.start_date, act.distance, act.moving_time, act.elevation, act.country, act.utc_offset,
                ${PARTNERS_SQL} AS partners
           FROM athletes a
           LEFT JOIN activities act ON act.athlete_id = a.id AND act.start_date >= ? AND act.start_date < ?

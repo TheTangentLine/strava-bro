@@ -162,11 +162,9 @@ try {
     assert.equal(r.data.active?.sweat, 30);
   });
 
-  await check('cron triggers: purge and catch-up', async () => {
-    for (const cron of ['*/15 * * * *', '0 * * * *']) {
-      const r = await fetch(`${base}/__scheduled?cron=${encodeURIComponent(cron)}`);
-      assert.equal(r.status, 200, cron);
-    }
+  await check('cron: purge and catch-up', async () => {
+    const r = await fetch(`${base}/__scheduled?cron=${encodeURIComponent('*/15 * * * *')}`);
+    assert.equal(r.status, 200);
   });
 
   await check('disconnect revokes and deletes', async () => {

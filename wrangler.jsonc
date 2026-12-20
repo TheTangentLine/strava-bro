@@ -25,10 +25,10 @@
     }
   ],
 
-  // Times are UTC. The first must match PURGE_CRON in src/jobs.js; the second runs the
-  // catch-up (and a purge), a few athletes per run within the subrequest budget.
+  // Every 15 minutes: close the week if it ended, purge old data, and re-sync anyone overdue.
+  // Must match CRON in src/jobs.js.
   "triggers": {
-    "crons": ["*/15 * * * *", "0 * * * *"]
+    "crons": ["*/15 * * * *"]
   },
 
   // Not secret. Secrets (STRAVA_CLIENT_SECRET, STRAVA_WEBHOOK_VERIFY_TOKEN, optional INVITE_CODE)
@@ -36,7 +36,9 @@
   "vars": {
     "BASE_URL": "https://weekly-leaderboard.khatruong06.workers.dev",
     "STRAVA_CLIENT_ID": "308327",
-    "LEADERBOARD_TZ": "Australia/Brisbane",
+    // Weeks end at Monday 00:00 in this zone. For friends in several countries, use the one
+    // furthest behind (Vietnam, 3 hours after Brisbane), so everyone gets their whole Sunday.
+    "LEADERBOARD_TZ": "Asia/Ho_Chi_Minh",
     "STRAVA_SUBSCRIPTION_ID": "399432", // fill in after `npm run webhook:create`, then deploy again
     "RECONCILE_HOURS": "6",
     "VAPID_PUBLIC_KEY": "BDNtjASyKystqgmz1TlmnmbVCcfJPM7B8ZtBbDxn1b8H72Ac-5Tr6WLlbFaDK2kQ2UmpLzZf-2d58249sBpZc8Y"

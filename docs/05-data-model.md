@@ -33,6 +33,7 @@ erDiagram
         REAL elevation "total elevation gain, metres (0006)"
         TEXT country "ISO code, from the time zone (0013)"
         INTEGER together "1 if a group activity (0013)"
+        INTEGER utc_offset "seconds from UTC where it started (0014)"
         INTEGER fetched_at "epoch ms, for the 7-day cap"
     }
 
@@ -175,7 +176,7 @@ CREATE TABLE season_weeks (               -- one row per person who shared, per 
   week_start  INTEGER NOT NULL,
   season      INTEGER NOT NULL,           -- calendar year the week starts in (LEADERBOARD_TZ), for grouping
   athlete_id  INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
-  won         INTEGER NOT NULL,           -- most distance that week (ties all win)
+  won         INTEGER NOT NULL,           -- most Sweat that week (ties all win)
   hit         INTEGER,                    -- hit the target: 1, 0, or NULL with no target
   PRIMARY KEY (week_start, athlete_id)
 );
@@ -277,6 +278,8 @@ CREATE TABLE award_countries (
 );
 ```
 
+`migrations/0014_local_time.sql` adds `activities.utc_offset`, so awards about the time of day follow the runner's own clock.
+
 ## Mapping Strava fields to columns
 
 | Column | Strava field (`SummaryActivity` / `DetailedActivity`) | Notes |
@@ -289,6 +292,7 @@ CREATE TABLE award_countries (
 | `moving_time` | `moving_time` | seconds |
 | `elevation` | `total_elevation_gain` | metres, negative or missing counts as 0. Used for Sweat. |
 | `country` | `timezone`, like `(GMT+07:00) Asia/Ho_Chi_Minh` | ISO 3166 code, from the list in `src/countries.js`. `start_latlng` is never read. |
+| `utc_offset` | `start_date_local` minus `start_date` | seconds from UTC where it started (0014), for Up Before the Rooster and By a Whisker. NULL falls back to `LEADERBOARD_TZ`. |
 | `together` | `athlete_count` | 1 if it's over 1: Strava lists it as a group activity |
 
 Skip any activity where `private === true` or `visibility === 'only_me'`, and any that isn't a run or walk (`Run`, `TrailRun`, `VirtualRun`, `Walk`, `Hike`).

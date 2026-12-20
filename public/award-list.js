@@ -10,7 +10,7 @@ export const AWARDS = [
   { id: 'snail', name: 'Snail Mail', tier: 'easy', from: 'activity', how: 'Walk 10 km in one go.' },
   { id: 'rooster', name: 'Up Before the Rooster', plate: 'BEFORE THE ROOSTER', tier: 'easy', from: 'activity', how: 'Start a run before 5:30 am.' },
   { id: 'twins', name: 'Twins', tier: 'easy', from: 'activity', hint: 'It takes two.', how: 'Run or walk with a friend from your room. Strava has to list it as a group activity.' },
-  { id: 'mvp', name: 'MVP', tier: 'tricky', from: 'week', how: 'Win a week in a room with 5 or more people sharing.' },
+  { id: 'mvp', name: 'MVP', tier: 'tricky', from: 'week', how: 'Win a week (the most Sweat) in a room with 5 or more people sharing.' },
   { id: 'mountain', name: 'Hill Yes', tier: 'tricky', from: 'activity', how: 'Climb 500 m in one week.' },
   { id: 'half', name: 'Almost GOAT', tier: 'tricky', from: 'activity', how: 'Run a half marathon: 21.1 km in one run.' },
   { id: 'ghost', name: 'Back From the Dead', plate: 'BACK FROM THE DEAD', tier: 'tricky', from: 'week', hint: 'We thought we lost you.', how: 'Get 20 Sweat after missing it two weeks in a row.' },

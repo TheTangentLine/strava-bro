@@ -13,6 +13,12 @@ export const INVITE_WINDOW_MS = 60 * 60 * 1000;
 /** Subrequests one athlete's catch-up can use: token read, refresh (3), list, check, batch (3), awards (3). */
 export const CALLS_PER_SYNC = 12;
 
+/** Seconds from UTC where it started: Strava writes the local time as if it were UTC. Or null. */
+function utcOffset(a, startDate) {
+  const seconds = Math.round((Date.parse(a.start_date_local) - startDate) / 1000);
+  return Math.abs(seconds) <= 14 * 3600 ? seconds : null; // NaN is null too
+}
+
 /** Maps a Strava activity to a row, or null if it must not be stored (private, or not a run or walk). */
 export function toActivityRow(a, athleteId, now = Date.now()) {
   if (!a || a.private === true || a.visibility === 'only_me') return null;
@@ -31,13 +37,14 @@ export function toActivityRow(a, athleteId, now = Date.now()) {
     movingTime: Math.round(Number(a.moving_time) || 0),
     elevation: Math.max(0, Number(a.total_elevation_gain) || 0),
     country: countryOf(a.timezone),
+    utcOffset: utcOffset(a, startDate),
     together: Number(a.athlete_count) > 1 ? 1 : 0,
     fetchedAt: now,
   };
 }
 
-// D1 allows 100 bound parameters per statement: 9 rows × 11 columns = 99.
-const ROWS_PER_INSERT = 9;
+// D1 allows 100 bound parameters per statement: 8 rows × 12 columns = 96.
+const ROWS_PER_INSERT = 8;
 const UPSERT_TAIL = `
   ON CONFLICT(id) DO UPDATE SET
     athlete_id  = excluded.athlete_id,
@@ -49,19 +56,20 @@ const UPSERT_TAIL = `
     elevation   = excluded.elevation,
     country     = excluded.country,
     together    = excluded.together,
+    utc_offset  = excluded.utc_offset,
     fetched_at  = excluded.fetched_at`;
 
-/** Statements that insert or update activity rows, 9 rows to a statement. */
+/** Statements that insert or update activity rows, 8 rows to a statement. */
 export function upsertActivities(db, rows) {
   const out = [];
   for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
     const chunk = rows.slice(i, i + ROWS_PER_INSERT);
-    const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
     const params = chunk.flatMap((r) => [
-      r.id, r.athleteId, r.name, r.sportType, r.startDate, r.distance, r.movingTime, r.elevation, r.country, r.together, r.fetchedAt,
+      r.id, r.athleteId, r.name, r.sportType, r.startDate, r.distance, r.movingTime, r.elevation, r.country, r.together, r.utcOffset, r.fetchedAt,
     ]);
     out.push(db.stmt(
-      `INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, elevation, country, together, fetched_at)
+      `INSERT INTO activities (id, athlete_id, name, sport_type, start_date, distance, moving_time, elevation, country, together, utc_offset, fetched_at)
        VALUES ${values} ${UPSERT_TAIL}`,
       ...params,
     ));
@@ -97,7 +105,7 @@ export function createSync({ config, db, strava, overtakes = null, awards = null
       .filter((r) => r && r.startDate >= w.start && r.startDate < w.end);
     // The athlete may have been deleted while we waited on Strava.
     if (!(await athleteExists(athleteId))) return 0;
-    const before = notify && overtakes ? await overtakes.distanceBefore(athleteId, w) : null;
+    const before = notify && overtakes ? await overtakes.sweatBefore(athleteId, w) : null;
     // One batch is one transaction: readers see the old week or the new one, never half.
     await db.batch([
       db.stmt('DELETE FROM activities WHERE athlete_id = ? AND start_date >= ? AND start_date < ?',
@@ -162,7 +170,7 @@ export function createSync({ config, db, strava, overtakes = null, awards = null
     const row = toActivityRow(activity, athleteId);
     if (row && row.startDate >= w.start && row.startDate < w.end) {
       if (!(await athleteExists(athleteId))) return;
-      const before = overtakes ? await overtakes.distanceBefore(athleteId, w) : null;
+      const before = overtakes ? await overtakes.sweatBefore(athleteId, w) : null;
       await db.batch(upsertActivities(db, [row]));
       await awards?.check(athleteId, w);
       if (before !== null) await checkOvertakes(athleteId, before, w);

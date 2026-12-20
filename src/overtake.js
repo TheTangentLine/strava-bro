@@ -1,29 +1,30 @@
-// "Duy passed you": when an athlete's weekly distance goes up, tells everyone they just
+// "Duy passed you": when an athlete's weekly Sweat goes up, tells everyone they just
 // overtook, in each room where both of them share. Each person hears about the same
 // overtaker at most once every few hours, whichever room it happened in.
-import { formatKm } from './weekly.js';
+import { sweatColumn } from './leaderboard.js';
+import { formatSweat } from './goal.js';
 
 export const OVERTAKE_QUIET_MS = 3 * 60 * 60 * 1000;
 
 export function createOvertakes({ db, push, log = console }) {
-  /** This week's distance for one athlete, or null if they share in no room (so nobody's told). */
-  async function distanceBefore(athleteId, week) {
+  /** This week's Sweat for one athlete, or null if they share in no room (so nobody's told). */
+  async function sweatBefore(athleteId, week) {
     if (!push.enabled) return null;
     const row = await db.one(
       `SELECT EXISTS (SELECT 1 FROM room_members WHERE athlete_id = ? AND share_opt_in = 1) AS sharing,
-              (SELECT COALESCE(SUM(distance), 0) FROM activities
-                WHERE athlete_id = ? AND start_date >= ? AND start_date < ?) AS distance`,
+              (SELECT ${sweatColumn('act')} FROM activities act
+                WHERE act.athlete_id = ? AND act.start_date >= ? AND act.start_date < ?) AS sweat`,
       athleteId, athleteId, week.start, week.end);
-    return row?.sharing === 1 ? row.distance : null;
+    return row?.sharing === 1 ? row.sweat : null;
   }
 
-  /** Call after the athlete's activities changed, with distanceBefore()'s result. */
+  /** Call after the athlete's activities changed, with sweatBefore()'s result. */
   async function check(athleteId, before, week) {
     if (before === null || !push.enabled) return [];
-    // Everyone sharing in the rooms where this athlete shares, with this week's distance.
+    // Everyone sharing in the rooms where this athlete shares, with this week's Sweat.
     const rows = await db.all(
       `SELECT m.room_id AS roomId, r.name AS roomName, m.athlete_id AS id, m.nickname,
-              COALESCE(SUM(act.distance), 0) AS distance
+              ${sweatColumn('act')}
          FROM room_members m
          JOIN rooms r ON r.id = m.room_id
          LEFT JOIN activities act ON act.athlete_id = m.athlete_id AND act.start_date >= ? AND act.start_date < ?
@@ -31,8 +32,8 @@ export function createOvertakes({ db, push, log = console }) {
           AND m.room_id IN (SELECT room_id FROM room_members WHERE athlete_id = ? AND share_opt_in = 1)
         GROUP BY m.room_id, m.athlete_id`, week.start, week.end, athleteId);
     const mine = rows.filter((r) => r.id === athleteId);
-    const myDistance = mine[0]?.distance ?? 0;
-    if (!mine.length || myDistance <= before) return [];
+    const mySweat = mine[0]?.sweat ?? 0;
+    if (!mine.length || mySweat <= before) return [];
 
     // Ahead of (or level with) them before, ahead of them now. One notice per person, from the
     // first room it happened in; it names the room when the app has more than one.
@@ -40,7 +41,7 @@ export function createOvertakes({ db, push, log = console }) {
     const passed = new Map();
     for (const r of rows) {
       if (r.id === athleteId || passed.has(r.id)) continue;
-      if (r.distance > 0 && r.distance >= before && r.distance < myDistance) {
+      if (r.sweat > 0 && r.sweat >= before && r.sweat < mySweat) {
         passed.set(r.id, { ...r, me: mine.find((m) => m.roomId === r.roomId) });
       }
     }
@@ -59,7 +60,7 @@ export function createOvertakes({ db, push, log = console }) {
       const p = passed.get(id);
       return {
         title: `${p.me.nickname} passed you`,
-        body: `${p.me.nickname}: ${formatKm(myDistance)} · You: ${formatKm(p.distance)} this week`
+        body: `${p.me.nickname}: ${formatSweat(mySweat)} · You: ${formatSweat(p.sweat)} this week`
           + `${multiRoom ? ` in ${p.roomName}` : ''}. Your move.`,
         tag: 'overtake',
         url: '/',
@@ -75,5 +76,5 @@ export function createOvertakes({ db, push, log = console }) {
     return told;
   }
 
-  return { distanceBefore, check };
+  return { sweatBefore, check };
 }

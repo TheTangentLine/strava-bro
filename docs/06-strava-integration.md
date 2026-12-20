@@ -195,7 +195,7 @@ Read the `X-RateLimit-Usage` and `X-ReadRateLimit-Usage` headers (format `15min,
 | No use of Strava data for AI or ML models | None |
 | Respect privacy choices | `activity:read` only, "Only You" activities excluded, delete events honoured |
 | Delete data when access ends | Disconnect and deauth webhook both delete everything for that athlete |
-| Webhooks rather than polling | Yes, plus a light catch-up (hourly cron, each athlete at most every 6 hours) |
+| Webhooks rather than polling | Yes, plus a light catch-up (a cron every 15 minutes, each athlete at most every 6 hours) |
 
 ## 8. Brand guidelines checklist
 

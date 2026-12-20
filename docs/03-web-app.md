@@ -112,7 +112,7 @@ document.addEventListener('visibilitychange', () => document.visibilityState ===
 │ Tue  Morning Run   8.2 km  View on Strava│
 │ Sat  Lunch Walk    3.1 km  View on Strava│
 ├───────────────────────────────────────┤
-│ Resets Monday 12:00 am · Updated 2 min ago│
+│ Resets Monday 3:00 AM · Updated 2 min ago │
 │ [Powered by Strava logo]               │
 └───────────────────────────────────────┘
 ```
@@ -171,7 +171,7 @@ A streak counts the weeks in a row you hit the group target. It's updated when t
 
 ### Last week (recap card)
 
-On Monday, above the target card, a card sums up the week that just ended: "Sam K. won with 27.4 km", your place ("You: 2nd of 5 · 21.3 km · 33.1 Sweat"), "3 of 5 hit 30 Sweat. You did ✓" and your streak. **Hide** dismisses it until next Monday (stored in `localStorage` as `recap-hidden`). The server keeps those results for 2 days after the week ends, so the card is gone by Wednesday anyway.
+On Monday, above the target card, a card sums up the week that just ended: "Sam K. won with 41.2 Sweat", your place ("You: 2nd of 5 · 21.3 km · 33.1 Sweat"), "3 of 5 hit 30 Sweat. You did ✓" and your streak. **Hide** dismisses it until next Monday (stored in `localStorage` as `recap-hidden`). The server keeps those results for 2 days after the week ends, so the card is gone by Wednesday anyway.
 
 Rules for who appears: winners are only people who shared that week **and** still share now. Someone who doesn't share sees only their own line.
 
@@ -181,7 +181,7 @@ The 📅 button in the board's header opens the week-by-week history (`GET /api/
 
 - **Most wins:** who has won the most weeks, over all time (no yearly reset), then everyone's 🏆 wins and ✓ weeks on target. Sorted by wins, then weeks on target; ties share a rank.
 - **Calendar:** "This week · leading so far" first (from the board already loaded), then every closed week, newest first and grouped by month: the dates, the winner (ties show everyone), and "3 of 5 hit the target". Weeks you won have lime dates.
-- A win is the most distance in a week among people sharing that week, the same rule as the Monday recap. Only people sharing now are named; a past winner who stopped sharing shows as "Not sharing now".
+- A win is the most Sweat in a week among people sharing that week, the same rule as the Monday recap. Only people sharing now are named; a past winner who stopped sharing shows as "Not sharing now".
 - People who don't share see a prompt to turn sharing on instead.
 
 ### Rooms

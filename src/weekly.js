@@ -1,7 +1,7 @@
 // Closing the week: on Monday 00:00 (LEADERBOARD_TZ), before the purge deletes last week's
 // activities, save everyone's totals for the "Last week" card, update target streaks, and
 // send the recap notification. See docs/11-cloudflare-workers.md.
-import { currentWeek, localParts, weekendStart } from './time.js';
+import { currentWeek, localParts, offsetMs, weekendStart } from './time.js';
 import { athleteKey, sportFilter, sweatColumn } from './leaderboard.js';
 import { AWARD_SWEAT, awardStatements, awardsFromWeek, awardsFromWin, bareWeek, goodWeek } from './awards.js';
 import { goalFromRow, goalHit, describeGoal, formatSweat, sweatSql } from './goal.js';
@@ -19,16 +19,16 @@ export const seasonOf = (timeZone, weekStart) => localParts(timeZone, weekStart)
 export const formatKm = (m) => `${(m / 1000).toFixed(1)} km`;
 const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'}`;
 
-/** Competition ranks by distance (1, 2, 2, 4), only for people with some distance. */
-function rankByDistance(rows) {
-  const sorted = [...rows].sort((a, b) => b.distance - a.distance);
-  return sorted.map((r) => ({ ...r, rank: sorted.findIndex((s) => s.distance === r.distance) + 1 }));
+/** Competition ranks by Sweat (1, 2, 2, 4). The most Sweat wins the week. */
+function rankBySweat(rows) {
+  const sorted = [...rows].sort((a, b) => b.sweat - a.sweat);
+  return sorted.map((r) => ({ ...r, rank: sorted.findIndex((s) => s.sweat === r.sweat) + 1 }));
 }
 
 export function createWeekly({ config, db, push, log = console }) {
   /**
    * Closes the week that just ended, once. Safe to call on every cron: it does nothing until
-   * a new week starts, and two crons firing at once can't both close it.
+   * a new week starts, and two runs at once can't both close it.
    */
   async function closeWeekIfNeeded(now = Date.now()) {
     const { start } = currentWeek(config.timeZone, now);
@@ -50,11 +50,14 @@ export function createWeekly({ config, db, push, log = console }) {
     const filter = sportFilter('all', 'act.sport_type');
     const weekBefore = currentWeek(config.timeZone, prev.start - 1);
     const twoBefore = currentWeek(config.timeZone, weekBefore.start - 1);
+    // Saturday 00:00 on each runner's own clock (the board's, if an activity doesn't say).
+    const saturday = weekendStart(config.timeZone, prev);
+    const boardOffset = offsetMs(config.timeZone, saturday);
     const [totals, targets, rooms, earlier] = await Promise.all([
       db.all(`
         SELECT m.room_id AS roomId, a.id, m.nickname, m.share_opt_in AS shared, m.target_streak AS streak,
                a.sweat_streak AS sweatStreak, a.sweat_misses AS sweatMisses, a.bare_streak AS bareStreak,
-               COALESCE(SUM(CASE WHEN act.start_date >= ? THEN ${sweatSql('act')} END), 0) AS weekendSweat,
+               COALESCE(SUM(CASE WHEN act.start_date + COALESCE(act.utc_offset * 1000, ?) >= ? THEN ${sweatSql('act')} END), 0) AS weekendSweat,
                COALESCE(SUM(act.distance), 0)    AS distance,
                COALESCE(SUM(act.moving_time), 0) AS movingTime,
                COUNT(act.id)                     AS activities,
@@ -64,7 +67,7 @@ export function createWeekly({ config, db, push, log = console }) {
           LEFT JOIN activities act ON act.athlete_id = a.id
            AND act.start_date >= ? AND act.start_date < ? AND ${filter.sql}
          WHERE m.joined_at < ?
-         GROUP BY m.room_id, a.id`, weekendStart(config.timeZone, prev), prev.start, prev.end, ...filter.params, prev.end),
+         GROUP BY m.room_id, a.id`, boardOffset, saturday + boardOffset, prev.start, prev.end, ...filter.params, prev.end),
       db.all("SELECT room_id, sweat_value FROM targets WHERE status = 'active'"),
       db.all('SELECT id, name FROM rooms'),
       db.all('SELECT room_id, week_start, athlete_id, won FROM season_weeks WHERE week_start IN (?, ?)', weekBefore.start, twoBefore.start),
@@ -104,8 +107,8 @@ export function createWeekly({ config, db, push, log = console }) {
           : db.stmt('UPDATE room_members SET target_streak = 0 WHERE room_id = ? AND joined_at < ?', roomId, prev.end));
       }
       // Winners history: one row for everyone who shared, with whether they won and hit the target.
-      const shared = rankByDistance(list.filter((t) => t.shared === 1));
-      if (shared[0]?.distance > 0) for (const r of shared) if (r.rank === 1) won.add(`${roomId}:${r.id}`);
+      const shared = rankBySweat(list.filter((t) => t.shared === 1));
+      if (shared[0]?.sweat > 0) for (const r of shared) if (r.rank === 1) won.add(`${roomId}:${r.id}`);
       seasonRows.push(...shared);
       const past = [weekBefore.start, twoBefore.start].map((s) => earlier.filter((r) => r.room_id === roomId && r.week_start === s));
       earned.push(...awardsFromWin(shared, past.map((rows) => (
@@ -156,17 +159,17 @@ export function createWeekly({ config, db, push, log = console }) {
 
   /** What last week was like for one person in one room, as a sentence or two. */
   function recapLine(me, roomResults) {
-    const shared = rankByDistance(roomResults.filter((r) => r.shared === 1));
-    const top = shared[0]?.distance > 0 ? shared.filter((r) => r.rank === 1) : [];
+    const shared = rankBySweat(roomResults.filter((r) => r.shared === 1));
+    const top = shared[0]?.sweat > 0 ? shared.filter((r) => r.rank === 1) : [];
     const reached = shared.filter((r) => r.hit === 1).length;
     const rank = shared.find((r) => r.id === me.id)?.rank;
     const parts = [];
     if (me.shared === 1 && shared.length > 1) {
-      if (top.length === 1 && top[0].id === me.id) parts.push(`You won with ${formatKm(me.distance)}!`);
+      if (top.length === 1 && top[0].id === me.id) parts.push(`You won with ${formatSweat(me.sweat)}!`);
       else if (top.length) {
         const names = top.map((r) => (r.id === me.id ? 'you' : r.nickname)).join(' and ');
-        parts.push(`${names[0].toUpperCase()}${names.slice(1)} won with ${formatKm(top[0].distance)}.`);
-        parts.push(`You: ${ordinal(rank)}, ${formatKm(me.distance)}.`);
+        parts.push(`${names[0].toUpperCase()}${names.slice(1)} won with ${formatSweat(top[0].sweat)}.`);
+        parts.push(`You: ${ordinal(rank)}, ${formatSweat(me.sweat)}.`);
       } else parts.push('Nobody ran or walked. Fresh start today!');
       if (me.target) parts.push(`${reached} of ${shared.length} hit ${describeGoal(me.target)}${me.hit ? ', you too' : ''}.`);
     } else {
@@ -212,10 +215,10 @@ export function createWeekly({ config, db, push, log = console }) {
     const r0 = rows[0];
     const target = r0.target_sweat > 0 ? { sweat: r0.target_sweat } : null;
     // Others appear only if they shared then and still share now.
-    const shared = rankByDistance(rows.filter((r) => r.shared === 1 && r.sharing_now === 1));
+    const shared = rankBySweat(rows.filter((r) => r.shared === 1 && r.sharing_now === 1));
     const mine = rows.find((r) => r.athlete_id === viewerId);
     const myRank = shared.find((r) => r.athlete_id === viewerId)?.rank ?? null;
-    const top = shared[0]?.distance > 0 ? shared.filter((r) => r.rank === 1) : [];
+    const top = shared[0]?.sweat > 0 ? shared.filter((r) => r.rank === 1) : [];
 
     return {
       week: { start: new Date(week.start).toISOString(), end: new Date(week.end).toISOString() },
@@ -226,6 +229,7 @@ export function createWeekly({ config, db, push, log = console }) {
         key: athleteKey(r.athlete_id),
         nickname: r.nickname,
         isYou: r.athlete_id === viewerId,
+        sweat: r.sweat,
         distance: r.distance,
       })) : [],
       you: mine ? {

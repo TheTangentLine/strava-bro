@@ -16,6 +16,7 @@ before(async () => {
     STRAVA_CLIENT_SECRET: 's',
     STRAVA_WEBHOOK_VERIFY_TOKEN: 'v',
     INVITE_CODE: 'first', // room 1
+    LEADERBOARD_TZ: 'UTC',
   });
   base = ctx.base;
 });
@@ -161,8 +162,8 @@ test('the week closes per room: winners, results and streaks', async () => {
     distance: km * KM, movingTime: minutes * 60, fetchedAt: Date.now(),
   });
   add(1, 12, 72); // Ann: 12 km at pace 6 = 24 Sweat
-  add(2, 6, 36);  // Bob: 12 Sweat
-  add(3, 20, 120); // Cat: 40 Sweat
+  add(2, 13, 156);  // Bob: 13 km at pace 12 = 13 Sweat: further than Ann, but she wins on Sweat
+  add(3, 20, 120); // Cat: 40 Sweat, 20 km
   await ctx.services().weekly.closeWeekIfNeeded(week.start + 3_600_000);
 
   const won = ctx.db.prepare('SELECT room_id, athlete_id, won, hit FROM season_weeks ORDER BY room_id, athlete_id').all()
@@ -205,16 +206,16 @@ test('overtake alerts only go to people you share a room with', async () => {
   addRun(2, 6); // Bob, rooms 1 and 2
 
   // Cat (Run club only) goes past both: only Bob, her room-mate there, hears about it.
-  const before = await overtakes.distanceBefore(3, week);
+  const before = await overtakes.sweatBefore(3, week);
   addRun(3, 7);
   assert.deepEqual(await overtakes.check(3, before, week), [2]);
   assert.equal(sent[0][1].title, 'Cat passed you');
-  assert.match(sent[0][1].body, /Cat: 7\.0 km · You: 6\.0 km this week\. Your move\./);
+  assert.match(sent[0][1].body, /Cat: 14\.0 Sweat · You: 12\.0 Sweat this week\. Your move\./);
 
   // Ann gets ahead again; then Bob (in both rooms) passes Ann and Cat: each hears once, with
   // the room's name and the name he uses there.
   addRun(1, 2); // Ann 7 km
-  const bobBefore = await overtakes.distanceBefore(2, week);
+  const bobBefore = await overtakes.sweatBefore(2, week);
   addRun(2, 2);
   assert.deepEqual((await overtakes.check(2, bobBefore, week)).sort(), [1, 3]);
   const byId = Object.fromEntries(sent.slice(1));

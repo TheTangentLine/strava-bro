@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { startTestApp } from './harness.js';
 import { currentWeek } from '../src/time.js';
-import { PURGE_CRON } from '../src/jobs.js';
+import { CRON } from '../src/jobs.js';
 import { b64url, cleanSubscription } from '../src/push.js';
 
 const TZ = 'Australia/Brisbane';
@@ -138,7 +138,7 @@ function verifyVapid(headers, endpoint) {
 let nextId = 7_000_000_000;
 async function addViaWebhook(athleteId, distance, start = week.start + 3600_000) {
   const id = ++nextId;
-  ctx.mock.addActivity({ id, athleteId, start, sportType: 'Run', distance, movingTime: 600 });
+  ctx.mock.addActivity({ id, athleteId, start, sportType: 'Run', distance, movingTime: distance * 0.36 }); // pace 6
   await fetch(`${ctx.base}/webhook`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -161,7 +161,7 @@ test('setup: Ann and Ben share, Cy does not', async () => {
 });
 
 test('the first cron ever only marks the current week (nothing to recap yet)', async () => {
-  await ctx.host.scheduled(PURGE_CRON);
+  await ctx.host.scheduled(CRON);
   const row = ctx.db.prepare("SELECT value FROM app_state WHERE key = 'recap_week'").get();
   assert.equal(Number(row.value), week.start);
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM weekly_results').get().n, 0);
@@ -203,7 +203,7 @@ test('overtake: Ann hears when Ben passes her, once, and only from people who sh
   assert.equal(sent.length, before + 1);
   const msg = decrypt(annPhone, sent.at(-1).body);
   assert.equal(msg.title, 'Ben passed you');
-  assert.match(msg.body, /Ben: 4\.0 km · You: 3\.0 km/);
+  assert.match(msg.body, /Ben: 8\.4 Sweat · You: 6\.2 Sweat this week/);
   assert.equal(sent.at(-1).headers.topic, 'overtake');
 
   await addViaWebhook(13, 10 * KM); // Cy doesn't share: nobody is told
@@ -237,7 +237,7 @@ test('Monday: the week closes once, with a recap, streaks and notifications', as
 
   // Monday 01:00. Both crons fire at minute 0: only one may close the week.
   const monday = week.start + 3600_000;
-  await Promise.all([ctx.host.scheduled(PURGE_CRON, monday), ctx.host.scheduled('0 * * * *', monday)]);
+  await Promise.all([ctx.host.scheduled(CRON, monday), ctx.host.scheduled(CRON, monday)]);
 
   const streak = (id) => ctx.db.prepare('SELECT target_streak AS s FROM room_members WHERE athlete_id = ?').get(id).s;
   assert.equal(streak(11), 3);
@@ -251,13 +251,13 @@ test('Monday: the week closes once, with a recap, streaks and notifications', as
 
   const annMsg = decrypt(annPhone, pushesTo(annPhone).at(-1).body);
   assert.equal(annMsg.title, 'Last week');
-  assert.match(annMsg.body, /You won with 12\.0 km! 1 of 2 hit 25 Sweat, you too\. 3-week streak\./);
+  assert.match(annMsg.body, /You won with 28\.8 Sweat! 1 of 2 hit 25 Sweat, you too\. 3-week streak\./);
   const benMsg = decrypt(benPhone, pushesTo(benPhone).at(-1).body);
-  assert.match(benMsg.body, /Ann won with 12\.0 km\. You: 2nd, 6\.0 km\. 1 of 2 hit 25 Sweat\./);
+  assert.match(benMsg.body, /Ann won with 28\.8 Sweat\. You: 2nd, 7\.2 Sweat\. 1 of 2 hit 25 Sweat\./);
   assert.equal(pushed.length - sentBefore, 2);
 
   // Running again changes nothing.
-  await ctx.host.scheduled('0 * * * *', monday + 3600_000);
+  await ctx.host.scheduled(CRON, monday + 3600_000);
   assert.equal(streak(11), 3);
   assert.equal(pushed.length - sentBefore, 2);
 });

@@ -6,10 +6,10 @@ import { toActivityRow, upsertActivities } from '../src/sync.js';
 import { countryOf } from '../src/countries.js';
 import { stripJsonc, readWranglerConfig } from '../dev/jsonc.js';
 import { parseHeadersFile } from '../dev/node-host.js';
-import { PURGE_CRON } from '../src/jobs.js';
+import { CRON } from '../src/jobs.js';
 import { loadConfig, ConfigError } from '../src/config.js';
 import {
-  formatDuration, formatDistance, rankEntries, gapLine, initials, formatSweat, formatMetric, goalProgress,
+  formatDuration, formatDistance, rankEntries, gapLine, initials, formatSweat, formatMetric, goalProgress, resetLabel,
 } from '../public/format.js';
 import { activitySweat, tooFast, goalHit, describeGoal, formatSweat as serverFormatSweat } from '../src/goal.js';
 
@@ -96,11 +96,12 @@ test('toActivityRow keeps only the needed fields, and skips private activities a
   const row = toActivityRow({
     id: 5, name: 'n'.repeat(300), sport_type: 'TrailRun', type: 'Run', start_date: '2026-12-15T20:30:00Z',
     distance: 8210, moving_time: 2640, total_elevation_gain: 45, map: { polyline: 'x' }, average_heartrate: 150,
-    start_latlng: [10.8, 106.7], timezone: '(GMT+07:00) Asia/Ho_Chi_Minh', athlete_count: 2,
+    start_latlng: [10.8, 106.7], start_date_local: '2026-12-16T03:30:00Z', timezone: '(GMT+07:00) Asia/Ho_Chi_Minh', athlete_count: 2,
   }, 101, 1000);
   assert.deepEqual(Object.keys(row).sort(),
-    ['athleteId', 'country', 'distance', 'elevation', 'fetchedAt', 'id', 'movingTime', 'name', 'sportType', 'startDate', 'together']);
-  assert.deepEqual([row.country, row.together], ['VN', 1]);
+    ['athleteId', 'country', 'distance', 'elevation', 'fetchedAt', 'id', 'movingTime', 'name', 'sportType', 'startDate', 'together', 'utcOffset']);
+  assert.deepEqual([row.country, row.together, row.utcOffset], ['VN', 1, 7 * 3600]);
+  assert.equal(toActivityRow({ id: 12, type: 'Run', start_date: '2026-12-15T20:30:00Z' }, 1).utcOffset, null);
   assert.equal(row.elevation, 45);
   assert.equal(toActivityRow({ id: 11, type: 'Run', start_date: '2026-12-15T20:30:00Z', total_elevation_gain: -3 }, 1).elevation, 0);
   assert.equal(row.name.length, 200);
@@ -139,6 +140,8 @@ test('loadConfig fails fast on missing settings and bad time zones', () => {
 
 test('formatting', () => {
   assert.equal(formatDuration(18420), '5h 07m');
+  // Midnight in Vietnam, seen from Brisbane.
+  assert.equal(resetLabel('2026-12-20T17:00:00Z', 'en-AU', 'Australia/Brisbane').toLowerCase().replace(/\s+/g, ' '), 'monday 3:00 am');
   assert.equal(formatDuration(3599), '1h 00m');
   assert.equal(formatDuration(2880), '48m');
   assert.equal(formatDuration(0), '0m');
@@ -178,12 +181,12 @@ test('initials', () => {
   assert.equal(initials('!!!'), '?');
 });
 
-test('upsertActivities: 9 rows per statement, under D1\'s 100 bound parameters', () => {
+test('upsertActivities: 8 rows per statement, under D1\'s 100 bound parameters', () => {
   const made = [];
   const db = { stmt: (sql, ...params) => (made.push({ sql, params }), made.at(-1)) };
-  const row = (id) => ({ id, athleteId: 1, name: '', sportType: 'Run', startDate: 1, distance: 1, movingTime: 1, elevation: 0, country: null, together: 0, fetchedAt: 1 });
+  const row = (id) => ({ id, athleteId: 1, name: '', sportType: 'Run', startDate: 1, distance: 1, movingTime: 1, elevation: 0, country: null, together: 0, utcOffset: null, fetchedAt: 1 });
   upsertActivities(db, Array.from({ length: 30 }, (_, i) => row(i + 1)));
-  assert.deepEqual(made.map((m) => m.params.length), [99, 99, 99, 33]);
+  assert.deepEqual(made.map((m) => m.params.length), [96, 96, 96, 72]);
   assert.equal(upsertActivities(db, []).length, 0);
 });
 
@@ -202,8 +205,7 @@ test('wrangler.jsonc: routes, crons and bindings the code relies on', () => {
   assert.ok(w.compatibility_flags.includes('nodejs_compat'));
   assert.deepEqual(w.assets.run_worker_first, ['/api/*', '/auth/*', '/webhook', '/healthz']);
   assert.equal(w.d1_databases[0].binding, 'DB');
-  assert.equal(w.triggers.crons[0], PURGE_CRON);
-  assert.equal(w.triggers.crons.length, 2);
+  assert.deepEqual(w.triggers.crons, [CRON]);
   for (const secret of ['STRAVA_CLIENT_SECRET', 'STRAVA_WEBHOOK_VERIFY_TOKEN', 'INVITE_CODE']) {
     assert.equal(secret in w.vars, false, `${secret} must be a secret, not a var`);
   }

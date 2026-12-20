@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestApp, insertActivity } from './harness.js';
 import { currentWeek } from '../src/time.js';
-import { PURGE_CRON } from '../src/jobs.js';
+import { CRON } from '../src/jobs.js';
 
 const TZ = 'Australia/Brisbane';
 const INVITE = 'Blue-Otter-42';
@@ -588,7 +588,7 @@ test('22. purge() removes old data', async () => {
 
   db.prepare('INSERT INTO invite_failures (at) VALUES (?)').run(now - 2 * 3600 * 1000);
 
-  await ctx.host.scheduled(PURGE_CRON);
+  await ctx.host.scheduled(CRON);
   assert.equal(activityRow(old), undefined);
   assert.equal(activityRow(lastWeek), undefined);
   assert.ok(activityRow(fresh));
@@ -627,8 +627,8 @@ test('catch-up syncs athletes oldest first, within the budget, and carries on af
     .get(Date.now() - 6 * 3600 * 1000).n;
   assert.equal(stale, 0);
 
-  // The hourly cron runs the same thing.
-  await ctx.host.scheduled('0 * * * *');
+  // The cron runs the same thing.
+  await ctx.host.scheduled(CRON);
 });
 
 test('lockout after 20 wrong invite codes', async () => {

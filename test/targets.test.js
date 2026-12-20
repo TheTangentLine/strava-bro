@@ -13,7 +13,7 @@ before(async () => {
     STRAVA_CLIENT_ID: '1',
     STRAVA_CLIENT_SECRET: 's',
     STRAVA_WEBHOOK_VERIFY_TOKEN: 'v',
-    INVITE_CODE: 'code',
+    INVITE_CODE: 'code', LEADERBOARD_TZ: 'UTC',
   });
   base = ctx.base;
 });

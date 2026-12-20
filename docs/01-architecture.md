@@ -22,7 +22,7 @@ flowchart LR
     subgraph CF["Cloudflare (free plan)"]
         ASSETS["Static assets<br/>public/ with _headers"]
         W["Worker<br/>src/index.js (Hono)<br/>/api, /auth, /webhook, /healthz"]
-        CRON["Cron Triggers<br/>purge every 15 min, catch-up hourly"]
+        CRON["Cron Triggers<br/>purge and catch-up every 15 min"]
         DB[("D1<br/>SQLite, managed")]
     end
 
@@ -88,7 +88,7 @@ Static files never reach this code: Cloudflare serves `public/` directly, and on
 | Module | Key functions |
 |--------|---------------|
 | `index.js` | The Worker entry: `fetch` to the Hono app, `scheduled` to `runScheduled()`. Exports nothing else. |
-| `jobs.js` | `runScheduled(cron, env)`: purge on every cron, plus the catch-up on the hourly one |
+| `jobs.js` | `runScheduled(cron, env)`: closes the week, purges, then runs the catch-up |
 | `services.js` | `createServices(env)`: config, logger, db, strava, sync and targets for one invocation |
 | `config.js` | `loadConfig(env)` and `configFor(env)`: fail fast on missing values, validate the time zone; `makeLog(level)` |
 | `time.js` | `currentWeek(tz)` returns `{ start, end }` as UTC instants for Monday 00:00 to next Monday 00:00 local time, handling daylight saving |
@@ -112,7 +112,7 @@ See [Cloudflare Workers + D1, section 3](11-cloudflare-workers.md#3-repository-l
 | **Plain HTML, CSS and JS, no framework** | Five screens don't need a build step. You edit a file and refresh. |
 | **Cloudflare Workers with Hono** | Free, always on, HTTPS built in. Hono is a small Express-like router made for Workers. Node 22+ is only needed on your machine, for tools and tests. |
 | **D1 (managed SQLite)** | The same SQL as a local SQLite file, with 7-day point-in-time restore. Plenty for 6 users. |
-| **Webhooks plus a light catch-up** | Strava pushes changes, so you don't poll. An hourly, budgeted catch-up covers any missed events. |
+| **Webhooks plus a light catch-up** | Strava pushes changes, so you don't poll. A budgeted catch-up every 15 minutes covers any missed events. |
 | **Static assets on the same origin** | The web app and the API share one hostname, so the session cookie is first-party (iOS Safari blocks third-party cookies). |
 
 ## Key design decisions

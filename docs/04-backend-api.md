@@ -222,7 +222,7 @@ Each returns the same shape as `GET /api/me`. Rooms are created only by the owne
     "target": { "sweat": 30 },
     "members": 5,
     "reached": 3,
-    "winners": [{ "key": "3f9a1c0b7e21", "nickname": "Sam K.", "isYou": true, "distance": 27400 }],
+    "winners": [{ "key": "3f9a1c0b7e21", "nickname": "Sam K.", "isYou": true, "sweat": 41.2, "distance": 27400 }],
     "you": { "distance": 27400, "movingTime": 9120, "sweat": 61.2, "activities": 3, "rank": 1, "hit": true }
   }
 }
@@ -356,7 +356,7 @@ Sharing activities takes both opt-ins: `share_opt_in` (weekly totals) and `share
 
 `POST /api/awards/seen` `{ "ids": ["mvp"] }` → `{ "newAwards": 0 }`. `GET /api/leaderboard` also returns `newAwards`, the red number on the trophy.
 
-Awards are worked out in `src/awards.js`: after every sync for the ones a week's activities can earn, and when the week closes for wins, Bare Minimum and By a Whisker (its weekend is Saturday and Sunday in `LEADERBOARD_TZ`). Winning counts only in a room with 5 or more people sharing that week (`MIN_TEAM`). Good weeks are 20 Sweat or more, whatever the room's target (`AWARD_SWEAT`). Only Well Done depends on the target: 150% of it, counting targets of 20 or more. In several rooms, the lowest of those counts.
+Awards are worked out in `src/awards.js`: after every sync for the ones a week's activities can earn, and when the week closes for wins, Bare Minimum and By a Whisker (its weekend starts on Saturday 00:00). Up Before the Rooster and By a Whisker use the clock where each activity started, not `LEADERBOARD_TZ`. Winning counts only in a room with 5 or more people sharing that week (`MIN_TEAM`). Good weeks are 20 Sweat or more, whatever the room's target (`AWARD_SWEAT`). Only Well Done depends on the target: 150% of it, counting targets of 20 or more. In several rooms, the lowest of those counts.
 
 **Twins** goes to both people when two runs or walks in the same room match: Strava lists at least one as a group activity (the first one uploaded can still say it was alone), they started within 15 minutes of each other, both are 500 m or more, and the shorter is at least 80% of the longer. Both people must share in that room. Strava can take a while to link two uploads, so it may come with a later sync; if that only happens after the week ends, it's missed.
 
@@ -377,7 +377,7 @@ Awards are worked out in `src/awards.js`: after every sync for the ones a week's
 Sending (`src/push.js`): payloads are encrypted with `aes128gcm` (RFC 8291) and signed with a VAPID ES256 JWT (RFC 8292) whose subject is `BASE_URL`. Each send counts against the subrequest budget, and one invocation sends at most 20. A 404 or 410 from the push service deletes the subscription.
 
 When they're sent:
-- **Overtakes** (`src/overtake.js`): after a webhook or manual sync adds distance, anyone sharing whom you just passed this week gets "Kha passed you", unless you already told them in the last 3 hours.
+- **Overtakes** (`src/overtake.js`): after a webhook or manual sync adds Sweat, anyone sharing whose Sweat you just passed this week gets "Kha passed you", unless you already told them in the last 3 hours.
 - **Monday recap** (`src/weekly.js`): see Background jobs.
 
 ### `POST /api/logout`
@@ -443,11 +443,10 @@ The Worker sets these on its own responses. Static files get the same three from
 
 ## Background jobs (Cron Triggers)
 
-There's no long-running server. `src/index.js` exports `fetch` and `scheduled`, and two crons in `wrangler.jsonc` drive the jobs (times in UTC):
+There's no long-running server. `src/index.js` exports `fetch` and `scheduled`, and one cron in `wrangler.jsonc` drives the jobs:
 
-1. `*/15 * * * *`: `closeWeekIfNeeded()`, then `purge()`.
-2. `0 * * * *`: `closeWeekIfNeeded()`, `purge()`, then `reconcileSome({ budget: 35 })`, which re-syncs athletes not synced for `RECONCILE_HOURS` (6), oldest first, within the subrequest budget.
+- `*/15 * * * *`: `closeWeekIfNeeded()`, `purge()`, then `reconcileSome({ budget: 35 })`, which re-syncs athletes not synced for `RECONCILE_HOURS` (6), oldest first, within the subrequest budget.
 
-`closeWeekIfNeeded()` runs once per week, on the first cron after Monday 00:00 in `LEADERBOARD_TZ`. It claims the week in `app_state` (`recap_week`), so two crons that overlap can't both close it. It writes each member's totals to `weekly_results`, records who won and who hit the target in `season_weeks`, updates streaks, and sends the recap push ("Ann won with 12.0 km. You: 2nd, 6.0 km. 1 of 2 hit 30 Sweat."). The first cron after deploying only records the current week and sends nothing.
+`closeWeekIfNeeded()` runs once per week, on the first cron after Monday 00:00 in `LEADERBOARD_TZ`. It claims the week in `app_state` (`recap_week`), so two runs that overlap can't both close it. The most Sweat wins the week (ties all win). It writes each member's totals to `weekly_results`, records who won and who hit the target in `season_weeks`, updates streaks, and sends the recap push ("Ann won with 28.8 Sweat. You: 2nd, 7.2 Sweat. 1 of 2 hit 30 Sweat."). The first cron after deploying only records the current week and sends nothing.
 
 `loadConfig(env)` runs on the first request or cron. If settings are missing, every request returns 500 and the log names the missing settings.

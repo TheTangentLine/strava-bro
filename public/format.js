@@ -115,6 +115,13 @@ export function weekdayLabel(iso, timeZone, locale) {
   return new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone }).format(new Date(iso));
 }
 
+/** "Monday 3:00 AM": when the week ends, on this device's clock (it's midnight in the leaderboard's zone). */
+export function resetLabel(iso, locale, timeZone) {
+  const d = new Date(iso);
+  const part = (o) => new Intl.DateTimeFormat(locale, { ...o, timeZone }).format(d);
+  return `${part({ weekday: 'long' })} ${part({ hour: 'numeric', minute: '2-digit' })}`;
+}
+
 /** "10 km" for round values, "12.5 km" otherwise. */
 export const formatKm = (metres) => (metres % 1000 === 0 ? `${metres / 1000} km` : `${(metres / 1000).toFixed(1)} km`);
 

@@ -21,6 +21,11 @@ test('rules: activities', () => {
   assert.deepEqual(from([act('Run', 2, 14, { start_date: at(5, 29) })]), ['rooster']);
   assert.deepEqual(from([act('Run', 2, 14, { start_date: at(5, 30) })]), []);
   assert.deepEqual(from([act('Walk', 2, 24, { start_date: at(5) })]), []);
+  // On the runner's own clock, whatever the board's: 8:15 in Brisbane is 5:15 in Vietnam.
+  const vietnam = { timeZone: 'Asia/Ho_Chi_Minh' };
+  assert.deepEqual(from([act('Run', 2, 14, { start_date: at(8, 15), utc_offset: 36_000 })], vietnam), []);
+  assert.deepEqual(from([act('Run', 2, 14, { start_date: at(5, 15), utc_offset: 36_000 })], vietnam), ['rooster']);
+  assert.deepEqual(from([act('Run', 2, 14, { start_date: at(8, 15), utc_offset: 25_200 })], vietnam), ['rooster']);
   assert.deepEqual(from([act('Run', 5, 25)]), ['pace-five']);
   assert.deepEqual(from([act('Run', 5, 25.1)]), []);
   assert.deepEqual(from([act('Run', 4.9, 20)]), []);
@@ -72,7 +77,7 @@ test('the weekend starts on Saturday 00:00 local, also when the clocks change', 
 });
 
 test('rules: winning needs 5 people sharing', () => {
-  const team = (...km) => km.map((k, i) => ({ id: i + 1, distance: k * 1000 }));
+  const team = (...sweat) => sweat.map((k, i) => ({ id: i + 1, sweat: k }));
   const past = (id, size = 5) => ({ size, winners: new Set([id]) });
   assert.deepEqual(awardsFromWin(team(9, 1, 1, 1)), []);
   assert.deepEqual(awardsFromWin(team(9, 1, 0, 0, 0)), [[1, 'mvp']]);

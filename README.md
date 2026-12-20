@@ -157,7 +157,7 @@ If you're about to build it, read **Architecture**, then **Flows**, then **Build
 | Thing | Value |
 |-------|-------|
 | Group size | 6 people (Strava lets you self-upgrade to 10 athletes, no review needed) |
-| Week | Monday 00:00 to Monday 00:00 in `Australia/Brisbane` (configurable) |
+| Week | Monday 00:00 to Monday 00:00 in `Asia/Ho_Chi_Minh` (configurable: use the zone furthest behind in your group) |
 | Strava scope requested | `activity:read` only |
 | Data kept | This week's activities, and only the fields the leaderboard needs |
 | Longest Strava data is cached | 7 days (Strava API Policy) |
