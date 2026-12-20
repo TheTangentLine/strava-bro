@@ -205,7 +205,7 @@ flowchart TB
     C2 --> C3["Errors are logged, the loop carries on"]
 ```
 
-**Why catch-up exists:** if the backend is unreachable or an event fails, Strava's webhook gets no 200. Strava makes three attempts in total and then gives up on that event. The catch-up fills the gap: an hourly cron re-syncs anyone not synced in the last 6 hours, a few athletes per run (see [Cloudflare Workers + D1, section 6](11-cloudflare-workers.md#6-background-jobs-cron-triggers)).
+**Why catch-up exists:** if the backend is unreachable or an event fails, Strava's webhook gets no 200. Strava makes three attempts in total and then gives up on that event. The catch-up fills the gap: a cron every 15 minutes re-syncs anyone not synced in the last 6 hours, a few athletes per run (see [Cloudflare Workers + D1, section 6](11-cloudflare-workers.md#6-background-jobs-cron-triggers)).
 
 **Rate-limit cost for 6 friends** is about 24 list calls a day for catch-up, plus one call per activity event, plus manual refreshes: roughly 100 requests a day against a read limit of 2,000.
 

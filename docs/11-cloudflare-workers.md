@@ -724,7 +724,7 @@ Tests that exist because of Workers:
 
 ### Smoke test (real runtime)
 
-`npm run smoke` applies the migrations to a temporary local D1, starts `wrangler dev --test-scheduled` with the mock Strava's URLs as vars, and checks: static files and `_headers`, Worker headers, webhook verification, sign-in, onboarding, the board, a webhook event processed through `waitUntil`, a target, both crons via `/__scheduled`, and disconnect. It touches nothing on Cloudflare. Run it before deploying: it catches things only workerd enforces (for example, the "only the default export" rule in section 5).
+`npm run smoke` applies the migrations to a temporary local D1, starts `wrangler dev --test-scheduled` with the mock Strava's URLs as vars, and checks: static files and `_headers`, Worker headers, webhook verification, sign-in, onboarding, the board, a webhook event processed through `waitUntil`, a target, the cron via `/__scheduled`, and disconnect. It touches nothing on Cloudflare. Run it before deploying: it catches things only workerd enforces (for example, the "only the default export" rule in section 5).
 
 ### By hand
 
