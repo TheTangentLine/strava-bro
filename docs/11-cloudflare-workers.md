@@ -193,7 +193,7 @@ The self-hosted Node version (Express, `better-sqlite3` in production, systemd) 
   "vars": {
     "BASE_URL": "https://weekly-leaderboard.example.workers.dev",
     "STRAVA_CLIENT_ID": "",
-    "LEADERBOARD_TZ": "Asia/Ho_Chi_Minh",   // the zone furthest behind, so everyone gets their whole Sunday
+    "LEADERBOARD_TZ": "Australia/Brisbane",   // only when Strava gives no local time
     "STRAVA_SUBSCRIPTION_ID": "", // fill in after `npm run webhook:create`, then deploy again
     "RECONCILE_HOURS": "6",
     "VAPID_PUBLIC_KEY": "" // optional, from `npm run vapid`
@@ -506,7 +506,7 @@ SELECT COUNT(*) AS n FROM invite_failures WHERE at > ?;   -- now - 1 hour; 429 i
 ```mermaid
 flowchart TB
     C15(["Cron */15 * * * *"]) --> P["purge()"]
-    P --> P1["Delete activities before this Monday 00:00 (LEADERBOARD_TZ)"]
+    P --> P1["Delete activities from before the open week"]
     P --> P2["Delete activities fetched more than 7 days ago"]
     P --> P3["Delete pending logins older than 15 min"]
     P --> P4["Delete sessions idle more than 180 days"]
@@ -521,7 +521,7 @@ flowchart TB
     R2 -- "no" --> R4["Stop. The next run picks up the rest."]
 ```
 
-- Cron times are **UTC**. "Every 15 minutes" doesn't depend on time zone. The week boundary still comes from `LEADERBOARD_TZ` in `currentWeek()`.
+- Cron times are **UTC**. "Every 15 minutes" doesn't depend on time zone. The open week comes from `weeks.current()` in `src/week.js`.
 - `runScheduled(cron, env)` in `src/jobs.js` first closes last week if Monday has passed (`closeWeekIfNeeded`: results, streaks, recap push; once per week, claimed in `app_state`), then purges, then runs the catch-up. If you change the cron in `wrangler.jsonc`, change `CRON` too (a unit test checks they match).
 - An athlete whose tokens no longer work (for example, they revoked access while a webhook was missed) fails every run and stays first in line. That costs one slot per run until a deauthorisation webhook or a new sign-in sorts it out.
 - A cron has no client waiting for it, but it still has the same CPU and subrequest limits.

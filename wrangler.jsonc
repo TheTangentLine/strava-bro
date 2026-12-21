@@ -36,9 +36,9 @@
   "vars": {
     "BASE_URL": "https://weekly-leaderboard.khatruong06.workers.dev",
     "STRAVA_CLIENT_ID": "308327",
-    // Weeks end at Monday 00:00 in this zone. For friends in several countries, use the one
-    // furthest behind (Vietnam, 3 hours after Brisbane), so everyone gets their whole Sunday.
-    "LEADERBOARD_TZ": "Asia/Ho_Chi_Minh",
+    // Only for people and activities Strava gives no local time for. Otherwise everyone's week
+    // follows their own clock (src/week.js).
+    "LEADERBOARD_TZ": "Australia/Brisbane",
     "STRAVA_SUBSCRIPTION_ID": "399432", // fill in after `npm run webhook:create`, then deploy again
     "RECONCILE_HOURS": "6",
     "VAPID_PUBLIC_KEY": "BDNtjASyKystqgmz1TlmnmbVCcfJPM7B8ZtBbDxn1b8H72Ac-5Tr6WLlbFaDK2kQ2UmpLzZf-2d58249sBpZc8Y"

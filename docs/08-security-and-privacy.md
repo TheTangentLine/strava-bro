@@ -41,6 +41,7 @@ It's a small app for friends, but it holds their Strava tokens. These are the me
 | Activity name | Yes, this week only | **Owner only** | Same as above |
 | Each activity's day, sport, distance, time, climb and Sweat | Yes, this week only | Owner. Also people in the group, only if you turn on **Show my activities to the group** (a second opt-in, off by default, needs sharing totals on) **and** they've turned it on too. | Same as above |
 | Each activity's country and its local time's distance from UTC, and whether Strava lists it as a group activity (for awards) | Yes, this week only. The country is worked out from the activity's time zone, never from coordinates. | Server only | Same as above |
+| How far your latest run or walk was from UTC (`athletes.utc_offset`) | Yes, one number | Server only. The group only sees when the week closes. | Until you leave |
 | Countries where you got 20 Sweat in a week (`award_countries`) | Two at most | Server only | Until you earn The Traveller, or leave |
 | Rides, swims and other sports, elevation profiles or streams | **No** | — | — |
 | Maps, routes, GPS, heart rate, power, photos | **No** | — | — |
@@ -67,6 +68,6 @@ Each room's code is shown to its members on the People screen, so anyone in a ro
 >
 > **Who sees what:** everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals, your streak and the awards they earned you. Your individual activities stay private, unless you also turn on “Show my activities to the group”: then people who turned it on too can see each run and walk (day, sport, distance, time, climb and Sweat, never titles), and the awards you got for single activities. Awards belong to your account, so one you won in another room shows too.
 >
-> **How long:** activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Awards are kept as a name and a date, never the activity. Disconnecting deletes everything straight away.
+> **How long:** activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. The time zone of your latest run or walk is kept, to know when everyone's week is over. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Awards are kept as a name and a date, never the activity. Disconnecting deletes everything straight away.
 >
 > **Where:** on Cloudflare (Workers and D1), which hosts the app. Cloudflare's own backups of the database expire after 7 days.

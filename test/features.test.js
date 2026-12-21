@@ -11,6 +11,8 @@ import { CRON } from '../src/jobs.js';
 import { b64url, cleanSubscription } from '../src/push.js';
 
 const TZ = 'Australia/Brisbane';
+/** Weeks are stored as Monday 00:00 on a wall clock, written as UTC. Brisbane is 10 hours ahead. */
+const stored = (w) => w.start + 10 * 3600_000;
 let ctx;
 let pushServer;
 let pushBase;
@@ -163,7 +165,7 @@ test('setup: Ann and Ben share, Cy does not', async () => {
 test('the first cron ever only marks the current week (nothing to recap yet)', async () => {
   await ctx.host.scheduled(CRON);
   const row = ctx.db.prepare("SELECT value FROM app_state WHERE key = 'recap_week'").get();
-  assert.equal(Number(row.value), week.start);
+  assert.equal(Number(row.value), stored(week));
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM weekly_results').get().n, 0);
 });
 
@@ -223,7 +225,7 @@ test('a device the push service says is gone (410) is removed', async () => {
 
 test('Monday: the week closes once, with a recap, streaks and notifications', async () => {
   // Pretend last week was the one being tracked, with a 25 Sweat target.
-  ctx.db.prepare("UPDATE app_state SET value = ? WHERE key = 'recap_week'").run(String(prev.start));
+  ctx.db.prepare("UPDATE app_state SET value = ? WHERE key = 'recap_week'").run(String(stored(prev)));
   ctx.db.prepare("DELETE FROM targets").run();
   ctx.db.prepare("INSERT INTO targets (metric, value, sweat_value, proposed_by, status, created_at, decided_at) VALUES ('distance', 25, 25, 11, 'active', 0, 0)").run();
   ctx.db.prepare('UPDATE room_members SET joined_at = ?').run(prev.start - 1000);
@@ -264,7 +266,7 @@ test('Monday: the week closes once, with a recap, streaks and notifications', as
 
 test('the "Last week" card on the board', async () => {
   const a = (await ann('GET', '/api/leaderboard')).data;
-  assert.equal(a.recap.week.start, new Date(prev.start).toISOString());
+  assert.equal(a.recap.week.start, new Date(stored(prev)).toISOString());
   assert.deepEqual(a.recap.target, { sweat: 25 });
   assert.deepEqual(a.recap.winners.map((w) => [w.nickname, w.isYou]), [['Ann', true]]);
   assert.equal(a.recap.members, 2);
@@ -288,14 +290,14 @@ test('the "Last week" card on the board', async () => {
 test('winners: the Monday close records who won and who hit the target, for people who shared', async () => {
   const rows = ctx.db.prepare('SELECT * FROM season_weeks ORDER BY athlete_id').all();
   // Cy didn't share, so has no row.
-  assert.deepEqual(rows.map((r) => [r.athlete_id, r.week_start, r.won, r.hit]), [[11, prev.start, 1, 1], [12, prev.start, 0, 0]]);
+  assert.deepEqual(rows.map((r) => [r.athlete_id, r.week_start, r.won, r.hit]), [[11, stored(prev), 1, 1], [12, stored(prev), 0, 0]]);
 
   const a = await ann('GET', '/api/history');
   assert.equal(a.status, 200);
   assert.equal(a.data.sharing, true);
   assert.deepEqual(a.data.weeks, [{
-    start: new Date(prev.start).toISOString(),
-    end: new Date(prev.end).toISOString(),
+    start: new Date(stored(prev)).toISOString(),
+    end: new Date(stored(week)).toISOString(),
     winners: [{ key: a.data.tally[0].key, nickname: 'Ann', isYou: true }],
     hadWinner: true,
     members: 2,
@@ -315,8 +317,8 @@ test('winners: all-time tally with ties, newest week first, people who stopped s
   const ins = ctx.db.prepare('INSERT INTO season_weeks (week_start, season, room_id, athlete_id, won, hit) VALUES (?, ?, 1, ?, ?, ?)');
   const saved = ctx.db.prepare('SELECT * FROM season_weeks').all();
   ctx.db.prepare('DELETE FROM season_weeks').run();
-  const w1 = currentWeek(TZ, Date.UTC(2025, 2, 5)).start; // years apart: nothing resets
-  const w2 = currentWeek(TZ, Date.UTC(2026, 2, 5)).start;
+  const w1 = stored(currentWeek(TZ, Date.UTC(2025, 2, 5))); // years apart: nothing resets
+  const w2 = stored(currentWeek(TZ, Date.UTC(2026, 2, 5)));
   ins.run(w1, 2025, 11, 1, null); ins.run(w1, 2025, 12, 0, null);
   ins.run(w2, 2026, 11, 0, 1); ins.run(w2, 2026, 12, 1, 1); ins.run(w2, 2026, 13, 0, 0);
 

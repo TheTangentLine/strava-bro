@@ -8,7 +8,6 @@ import { createServices } from './services.js';
 import { StravaError } from './strava.js';
 import { PENDING_TTL_MS, INVITE_WINDOW_MS } from './sync.js';
 import { buildLeaderboard, listMembers, memberActivities } from './leaderboard.js';
-import { currentWeek } from './time.js';
 import { defaultNickname, cleanNickname } from './names.js';
 import { TargetError } from './targets.js';
 import { goalHit } from './goal.js';
@@ -386,21 +385,21 @@ export function createApp() {
   // Someone's activities this week, for the People screen. Only between two people who both
   // share their activities (a separate opt-in). Stats only: never titles.
   app.get('/api/members/:key/activities', async (c) => {
-    const { db, config } = svc(c);
+    const { db, weeks } = svc(c);
     const { roomId } = await roomOf(c);
     const result = await memberActivities(db, {
-      viewerId: c.get('athleteId'), roomId, key: c.req.param('key'), week: currentWeek(config.timeZone), timeZone: config.timeZone,
+      viewerId: c.get('athleteId'), roomId, key: c.req.param('key'), week: await weeks.current(),
     });
     if (result.error) return c.json({ error: result.error }, result.status);
     return c.json(result);
   });
 
   app.get('/api/leaderboard', async (c) => {
-    const { db, config, targets, weekly, awards } = svc(c);
+    const { db, targets, weekly, weeks, awards } = svc(c);
     const viewerId = c.get('athleteId');
     const m = await roomOf(c);
-    const week = currentWeek(config.timeZone);
-    const opts = { week, viewerId, roomId: m.roomId, timeZone: config.timeZone };
+    const week = await weeks.current();
+    const opts = { week, viewerId, roomId: m.roomId };
     const [board, target] = await Promise.all([
       buildLeaderboard(db, { ...opts, sport: c.req.query('sport') }),
       targets.state(viewerId, m.roomId),

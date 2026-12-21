@@ -3,6 +3,7 @@
 // overtaker at most once every few hours, whichever room it happened in.
 import { sweatColumn } from './leaderboard.js';
 import { formatSweat } from './goal.js';
+import { inWeekSql } from './week.js';
 
 export const OVERTAKE_QUIET_MS = 3 * 60 * 60 * 1000;
 
@@ -13,8 +14,8 @@ export function createOvertakes({ db, push, log = console }) {
     const row = await db.one(
       `SELECT EXISTS (SELECT 1 FROM room_members WHERE athlete_id = ? AND share_opt_in = 1) AS sharing,
               (SELECT ${sweatColumn('act')} FROM activities act
-                WHERE act.athlete_id = ? AND act.start_date >= ? AND act.start_date < ?) AS sweat`,
-      athleteId, athleteId, week.start, week.end);
+                WHERE act.athlete_id = ? AND ${inWeekSql(week)}) AS sweat`,
+      athleteId, athleteId);
     return row?.sharing === 1 ? row.sweat : null;
   }
 
@@ -27,10 +28,10 @@ export function createOvertakes({ db, push, log = console }) {
               ${sweatColumn('act')}
          FROM room_members m
          JOIN rooms r ON r.id = m.room_id
-         LEFT JOIN activities act ON act.athlete_id = m.athlete_id AND act.start_date >= ? AND act.start_date < ?
+         LEFT JOIN activities act ON act.athlete_id = m.athlete_id AND ${inWeekSql(week)}
         WHERE m.share_opt_in = 1
           AND m.room_id IN (SELECT room_id FROM room_members WHERE athlete_id = ? AND share_opt_in = 1)
-        GROUP BY m.room_id, m.athlete_id`, week.start, week.end, athleteId);
+        GROUP BY m.room_id, m.athlete_id`, athleteId);
     const mine = rows.filter((r) => r.id === athleteId);
     const mySweat = mine[0]?.sweat ?? 0;
     if (!mine.length || mySweat <= before) return [];

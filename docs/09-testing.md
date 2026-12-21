@@ -30,6 +30,7 @@ flowchart LR
 
 | Area | Cases |
 |------|-------|
+| Weeks in several time zones (`test/week.test.js`) | Runs count on their own clock, the close waits for the last Sunday, a closed week never reopens |
 | `currentWeek` | Brisbane on Wed 16 Dec 2026 17:00 → `2026-12-13T14:00Z` to `2026-12-20T14:00Z` |
 | | Exactly Monday 00:00 local belongs to the new week, and 23:59:59 Sunday to the old one |
 | | Sydney week across the DST start (Sun 4 Oct 2026): starts `2026-09-27T14:00Z`, ends `2026-10-04T13:00Z` |

@@ -4,15 +4,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { AWARDS, TIERS } from '../public/award-list.js';
 import { startTestApp, insertActivity } from './harness.js';
-import { currentWeek, weekendStart } from '../src/time.js';
+import { currentWeek } from '../src/time.js';
 import { createRoom } from '../src/rooms.js';
 import { awardsFromActivities, awardsFromWeek, awardsFromWin, goodCountries } from '../src/awards.js';
 
-const TZ = 'Australia/Brisbane'; // UTC+10, no daylight saving
 const at = (hour, minute = 0) => Date.UTC(2026, 11, 15, hour - 10, minute);
 const act = (sport_type, km, minutes, o = {}) =>
   ({ sport_type, distance: km * 1000, moving_time: minutes * 60, elevation: 0, start_date: at(18), ...o });
-const from = (list, o = {}) => awardsFromActivities(list, { timeZone: TZ, ...o });
+const from = (list, o = {}) => awardsFromActivities(list, { home: 36_000, ...o });
 
 test('rules: activities', () => {
   assert.deepEqual(from([act('Walk', 10, 120)]), ['snail']);
@@ -21,8 +20,8 @@ test('rules: activities', () => {
   assert.deepEqual(from([act('Run', 2, 14, { start_date: at(5, 29) })]), ['rooster']);
   assert.deepEqual(from([act('Run', 2, 14, { start_date: at(5, 30) })]), []);
   assert.deepEqual(from([act('Walk', 2, 24, { start_date: at(5) })]), []);
-  // On the runner's own clock, whatever the board's: 8:15 in Brisbane is 5:15 in Vietnam.
-  const vietnam = { timeZone: 'Asia/Ho_Chi_Minh' };
+  // On the runner's own clock: 8:15 in Brisbane is 5:15 in Vietnam.
+  const vietnam = { home: 25_200 };
   assert.deepEqual(from([act('Run', 2, 14, { start_date: at(8, 15), utc_offset: 36_000 })], vietnam), []);
   assert.deepEqual(from([act('Run', 2, 14, { start_date: at(5, 15), utc_offset: 36_000 })], vietnam), ['rooster']);
   assert.deepEqual(from([act('Run', 2, 14, { start_date: at(8, 15), utc_offset: 25_200 })], vietnam), ['rooster']);
@@ -67,13 +66,6 @@ test('rules: a country counts once it has 20 Sweat of its own in the week', () =
   assert.deepEqual(goodCountries([run('VN'), run('AU', 5, 30), run(null)]), ['VN']);
   assert.deepEqual(goodCountries([run('VN', 5, 30), run('VN', 5, 30), run('JP', 10, 50)]), ['VN', 'JP']);
   assert.deepEqual(goodCountries([run('VN', 40, 60)]), []); // a bus tour
-});
-
-test('the weekend starts on Saturday 00:00 local, also when the clocks change', () => {
-  const w = currentWeek(TZ, at(12));
-  assert.equal(weekendStart(TZ, w), Date.UTC(2026, 11, 18, 14)); // Sat 19 Dec in Brisbane
-  const sydney = currentWeek('Australia/Sydney', Date.UTC(2026, 9, 1)); // clocks go forward Sun 4 Oct
-  assert.equal(weekendStart('Australia/Sydney', sydney), Date.UTC(2026, 9, 2, 14));
 });
 
 test('rules: winning needs 5 people sharing', () => {

@@ -1,6 +1,7 @@
 // Weekly totals and sport filters. See docs/04-backend-api.md#get-apileaderboardsportall.
 import crypto from 'node:crypto';
 import { sweatSql, activitySweat, tooFast } from './goal.js';
+import { inWeekSql, localStartSql } from './week.js';
 
 // Only runs and walks count. Other sport types are never stored (see sync.js).
 export const SPORT_GROUPS = {
@@ -41,7 +42,7 @@ export function athleteKey(id) {
 }
 
 /** The board for one room: everyone in it, with this week's totals. Null if the viewer isn't in it. */
-export async function buildLeaderboard(db, { week, sport, viewerId, roomId, timeZone }) {
+export async function buildLeaderboard(db, { week, sport, viewerId, roomId }) {
   sport = normaliseSport(sport);
   const filter = sportFilter(sport, 'act.sport_type');
 
@@ -60,11 +61,10 @@ export async function buildLeaderboard(db, { week, sport, viewerId, roomId, time
       JOIN athletes a ON a.id = m.athlete_id
       LEFT JOIN activities act
         ON act.athlete_id = a.id
-       AND act.start_date >= ?
-       AND act.start_date <  ?
+       AND ${inWeekSql(week)}
        AND ${filter.sql}
      WHERE m.room_id = ?
-     GROUP BY a.id`, week.start, week.end, ...filter.params, roomId);
+     GROUP BY a.id`, ...filter.params, roomId);
 
   const mine = totals.find((t) => t.athleteId === viewerId);
   if (!mine) return null;
@@ -87,27 +87,30 @@ export async function buildLeaderboard(db, { week, sport, viewerId, roomId, time
   const entries = sharing ? totals.filter((t) => t.shareOptIn === 1).map(toEntry) : [];
 
   const ownFilter = sportFilter(sport, 'sport_type');
-  const myActivities = (await db.all(`
-    SELECT id, name, sport_type, start_date, distance, moving_time, elevation
+  // From this week's Monday on: the ones already in next week on their own clock are only counted.
+  const own = await db.all(`
+    SELECT id, name, sport_type, ${localStartSql(week, 'activities')} AS local_start, distance, moving_time, elevation
       FROM activities
-     WHERE athlete_id = ? AND start_date >= ? AND start_date < ?
+     WHERE athlete_id = ? AND ${localStartSql(week, 'activities')} >= ?
        AND ${ownFilter.sql}
-     ORDER BY start_date DESC`, viewerId, week.start, week.end, ...ownFilter.params))
-    .map((r) => ({ ...activityOut(r), name: r.name }));
+     ORDER BY start_date DESC`, viewerId, week.start, ...ownFilter.params);
+  const myActivities = own.filter((r) => r.local_start < week.end).map((r) => ({ ...activityOut(r), name: r.name }));
 
   return {
-    week: {
-      start: new Date(week.start).toISOString(),
-      end: new Date(week.end).toISOString(),
-      timeZone,
-    },
+    week: { ...weekOut(week), closesAt: new Date(week.closesAt).toISOString() },
     sport,
     sharing,
     me,
     entries,
     myActivities,
+    nextWeekActivities: own.length - myActivities.length,
     lastSyncAt: mine.lastSyncAt ? new Date(mine.lastSyncAt).toISOString() : null,
   };
+}
+
+/** A week as the API sends it: wall-clock times written as UTC, so the app formats them as UTC. */
+export function weekOut(week) {
+  return { start: new Date(week.start).toISOString(), end: new Date(week.end).toISOString(), timeZone: 'UTC' };
 }
 
 /** An activity row as the API sends it, without its title (only the owner sees that). */
@@ -115,7 +118,7 @@ function activityOut(r) {
   return {
     id: String(r.id),
     sportType: r.sport_type,
-    startDate: new Date(r.start_date).toISOString(),
+    startDate: new Date(r.local_start).toISOString(), // the clock where it started, written as UTC
     distance: r.distance,
     movingTime: r.moving_time,
     elevation: r.elevation,
@@ -133,7 +136,7 @@ const sharesActivities = (r) => r.share_opt_in === 1 && r.share_activities === 1
  * activities }, or { error, status }. Only when the viewer and that person both share their
  * activities. Stats only, never titles.
  */
-export async function memberActivities(db, { viewerId, roomId, key, week, timeZone }) {
+export async function memberActivities(db, { viewerId, roomId, key, week }) {
   const people = await db.all(
     `SELECT athlete_id AS id, nickname, share_opt_in, share_activities, onboarded
        FROM room_members WHERE room_id = ?`, roomId);
@@ -148,15 +151,15 @@ export async function memberActivities(db, { viewerId, roomId, key, week, timeZo
 
   const filter = sportFilter('all', 'sport_type');
   const activities = (await db.all(`
-    SELECT id, sport_type, start_date, distance, moving_time, elevation
+    SELECT id, sport_type, ${localStartSql(week, 'activities')} AS local_start, distance, moving_time, elevation
       FROM activities
-     WHERE athlete_id = ? AND start_date >= ? AND start_date < ? AND ${filter.sql}
-     ORDER BY start_date DESC`, person.id, week.start, week.end, ...filter.params)).map(activityOut);
+     WHERE athlete_id = ? AND ${inWeekSql(week, 'activities')} AND ${filter.sql}
+     ORDER BY start_date DESC`, person.id, ...filter.params)).map(activityOut);
   return {
     key: athleteKey(person.id),
     nickname: person.nickname,
     isYou: person.id === viewerId,
-    week: { start: new Date(week.start).toISOString(), end: new Date(week.end).toISOString(), timeZone },
+    week: weekOut(week),
     totals: {
       distance: activities.reduce((n, a) => n + a.distance, 0),
       movingTime: activities.reduce((n, a) => n + a.movingTime, 0),

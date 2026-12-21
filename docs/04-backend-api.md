@@ -170,9 +170,10 @@ Each returns the same shape as `GET /api/me`. Rooms are created only by the owne
 ```json
 {
   "week": {
-    "start": "2026-12-13T14:00:00.000Z",
-    "end": "2026-12-20T14:00:00.000Z",
-    "timeZone": "Australia/Brisbane"
+    "start": "2026-12-14T00:00:00.000Z",
+    "end": "2026-12-21T00:00:00.000Z",
+    "timeZone": "UTC",
+    "closesAt": "2026-12-20T17:00:00.000Z"
   },
   "sport": "all",
   "sharing": true,
@@ -218,7 +219,7 @@ Each returns the same shape as `GET /api/me`. Rooms are created only by the owne
   ],
   "lastSyncAt": "2026-12-16T07:12:03.000Z",
   "recap": {
-    "week": { "start": "2026-12-06T14:00:00.000Z", "end": "2026-12-13T14:00:00.000Z" },
+    "week": { "start": "2026-12-07T00:00:00.000Z", "end": "2026-12-14T00:00:00.000Z", "timeZone": "UTC" },
     "target": { "sweat": 30 },
     "members": 5,
     "reached": 3,
@@ -227,6 +228,8 @@ Each returns the same shape as `GET /api/me`. Rooms are created only by the owne
   }
 }
 ```
+
+`week.start`, `week.end` and each activity's `startDate` are wall-clock times written as if they were UTC, so format them as UTC: they mean the same on everyone's own clock. `week.closesAt` is the real moment the week closes for everyone. `nextWeekActivities` counts your own runs and walks from after your Sunday, which show up when the next week opens.
 
 Each entry (and `me`) also has `sweat`, the week's Sweat for the chosen sport ([SWEAT.md](../SWEAT.md): `12·D²/T·(1 + H/(200·D))` per activity, D km, T minutes, H metres climbed; 0 for an activity averaging over 25 km/h), `runDistance` and `walkDistance`, and `streak` (weeks in a row on target). `recap` is last week's result, or `null` once it's more than 2 days old. `winners` and the counts only include people who shared that week and still share; `you.rank` is `null` if you didn't share.
 
@@ -356,7 +359,7 @@ Sharing activities takes both opt-ins: `share_opt_in` (weekly totals) and `share
 
 `POST /api/awards/seen` `{ "ids": ["mvp"] }` → `{ "newAwards": 0 }`. `GET /api/leaderboard` also returns `newAwards`, the red number on the trophy.
 
-Awards are worked out in `src/awards.js`: after every sync for the ones a week's activities can earn, and when the week closes for wins, Bare Minimum and By a Whisker (its weekend starts on Saturday 00:00). Up Before the Rooster and By a Whisker use the clock where each activity started, not `LEADERBOARD_TZ`. Winning counts only in a room with 5 or more people sharing that week (`MIN_TEAM`). Good weeks are 20 Sweat or more, whatever the room's target (`AWARD_SWEAT`). Only Well Done depends on the target: 150% of it, counting targets of 20 or more. In several rooms, the lowest of those counts.
+Awards are worked out in `src/awards.js`: after every sync for the ones a week's activities can earn, and when the week closes for wins, Bare Minimum and By a Whisker (its weekend starts on Saturday 00:00). Up Before the Rooster and By a Whisker use the clock where each activity started, like the week itself. Winning counts only in a room with 5 or more people sharing that week (`MIN_TEAM`). Good weeks are 20 Sweat or more, whatever the room's target (`AWARD_SWEAT`). Only Well Done depends on the target: 150% of it, counting targets of 20 or more. In several rooms, the lowest of those counts.
 
 **Twins** goes to both people when two runs or walks in the same room match: Strava lists at least one as a group activity (the first one uploaded can still say it was alone), they started within 15 minutes of each other, both are 500 m or more, and the shorter is at least 80% of the longer. Both people must share in that room. Strava can take a while to link two uploads, so it may come with a later sync; if that only happens after the week ends, it's missed.
 
@@ -447,6 +450,6 @@ There's no long-running server. `src/index.js` exports `fetch` and `scheduled`, 
 
 - `*/15 * * * *`: `closeWeekIfNeeded()`, `purge()`, then `reconcileSome({ budget: 35 })`, which re-syncs athletes not synced for `RECONCILE_HOURS` (6), oldest first, within the subrequest budget.
 
-`closeWeekIfNeeded()` runs once per week, on the first cron after Monday 00:00 in `LEADERBOARD_TZ`. It claims the week in `app_state` (`recap_week`), so two runs that overlap can't both close it. The most Sweat wins the week (ties all win). It writes each member's totals to `weekly_results`, records who won and who hit the target in `season_weeks`, updates streaks, and sends the recap push ("Ann won with 28.8 Sweat. You: 2nd, 7.2 Sweat. 1 of 2 hit 30 Sweat."). The first cron after deploying only records the current week and sends nothing.
+`closeWeekIfNeeded()` runs once per week, on the first cron after Sunday is over for the person furthest behind (`src/week.js`). It claims the week in `app_state` (`recap_week`), so two runs that overlap can't both close it. The most Sweat wins the week (ties all win). It writes each member's totals to `weekly_results`, records who won and who hit the target in `season_weeks`, updates streaks, and sends the recap push ("Ann won with 28.8 Sweat. You: 2nd, 7.2 Sweat. 1 of 2 hit 30 Sweat."). The first cron after deploying only records the current week and sends nothing.
 
 `loadConfig(env)` runs on the first request or cron. If settings are missing, every request returns 500 and the log names the missing settings.

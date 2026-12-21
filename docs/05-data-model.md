@@ -174,7 +174,7 @@ CREATE TABLE overtake_notices (           -- throttle: when athlete_id was last 
 ```sql
 CREATE TABLE season_weeks (               -- one row per person who shared, per closed week
   week_start  INTEGER NOT NULL,
-  season      INTEGER NOT NULL,           -- calendar year the week starts in (LEADERBOARD_TZ), for grouping
+  season      INTEGER NOT NULL,           -- calendar year the week starts in, for grouping
   athlete_id  INTEGER NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
   won         INTEGER NOT NULL,           -- most Sweat that week (ties all win)
   hit         INTEGER,                    -- hit the target: 1, 0, or NULL with no target
@@ -280,6 +280,8 @@ CREATE TABLE award_countries (
 
 `migrations/0014_local_time.sql` adds `activities.utc_offset`, so awards about the time of day follow the runner's own clock.
 
+`migrations/0015_everyones_week.sql` adds `athletes.utc_offset`, the offset of each person's latest run or walk, which decides when the week closes. It also changes what `week_start` (and `recap_week` in `app_state`) means: Monday 00:00 as a wall-clock time written as if it were UTC, so it's the same number in every time zone.
+
 ## Mapping Strava fields to columns
 
 | Column | Strava field (`SummaryActivity` / `DetailedActivity`) | Notes |
@@ -292,7 +294,7 @@ CREATE TABLE award_countries (
 | `moving_time` | `moving_time` | seconds |
 | `elevation` | `total_elevation_gain` | metres, negative or missing counts as 0. Used for Sweat. |
 | `country` | `timezone`, like `(GMT+07:00) Asia/Ho_Chi_Minh` | ISO 3166 code, from the list in `src/countries.js`. `start_latlng` is never read. |
-| `utc_offset` | `start_date_local` minus `start_date` | seconds from UTC where it started (0014), for Up Before the Rooster and By a Whisker. NULL falls back to `LEADERBOARD_TZ`. |
+| `utc_offset` | `start_date_local` minus `start_date` | seconds from UTC where it started (0014): decides which week it counts in, and Up Before the Rooster and By a Whisker. NULL falls back to `LEADERBOARD_TZ`. |
 | `together` | `athlete_count` | 1 if it's over 1: Strava lists it as a group activity |
 
 Skip any activity where `private === true` or `visibility === 'only_me'`, and any that isn't a run or walk (`Run`, `TrailRun`, `VirtualRun`, `Walk`, `Hike`).
@@ -356,19 +358,16 @@ ON CONFLICT(id) DO UPDATE SET
 
 ## Week boundaries
 
-`currentWeek(timeZone)` returns UTC instants for **Monday 00:00 local** to **next Monday 00:00 local**.
+A week is stored as Monday 00:00 on a wall clock, written as if it were UTC (`2026-12-14T00:00:00Z`), so it's the same number in every time zone (`localWeek()` in `src/time.js`).
 
-1. Use `Intl.DateTimeFormat(..., { timeZone, weekday: 'short', ... }).formatToParts(now)` to get today's local date and weekday.
-2. Step back to Monday with `Date.UTC(year, month - 1, day - daysSinceMonday)`.
-3. Convert local midnight to UTC by subtracting the zone's offset at that instant. Recompute the offset once more to handle daylight-saving changes.
+- **Which week an activity counts in:** `start_date + utc_offset * 1000`, its start on the clock where it started (`inWeekSql()` in `src/week.js`).
+- **Which week is open:** the week it is for the person furthest behind, the smallest `athletes.utc_offset` (`weeks.current()`). It never goes back to a week that was already closed (`recap_week` in `app_state`).
 
-Brisbane has no daylight saving, but the code should still handle zones that do (Sydney, Melbourne).
-
-| Example (Brisbane, UTC+10) | Value |
-|----------------------------|-------|
-| Now | Wed 16 Dec 2026, 17:00 local |
-| `start` | `2026-12-13T14:00:00Z` (Mon 14 Dec, 00:00 local) |
-| `end` | `2026-12-20T14:00:00Z` (Mon 21 Dec, 00:00 local) |
+| Example: Brisbane (GMT+10) and Vietnam (GMT+7) | Value |
+|---|---|
+| Week | `2026-12-14T00:00:00Z` to `2026-12-21T00:00:00Z`, on your own clock |
+| Closes | `2026-12-20T17:00:00Z`: midnight in Vietnam, 3:00 AM in Brisbane |
+| A run at 1:00 AM on Monday 21 Dec in Brisbane | Counts in the next week, and shows up when it opens |
 
 ## Backups
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { currentWeek } from '../src/time.js';
+import { currentWeek, localWeek } from '../src/time.js';
 
 const iso = (ms) => new Date(ms).toISOString();
 
@@ -39,4 +39,12 @@ test('UTC and a zone west of UTC', () => {
   assert.equal(iso(currentWeek('UTC', now).start), '2026-12-14T00:00:00.000Z');
   // New York: Tue 15 Dec 2026 02:00 local → week starts Mon 14 Dec 00:00 EST (05:00Z)
   assert.equal(iso(currentWeek('America/New_York', Date.parse('2026-12-15T07:00:00Z')).start), '2026-12-14T05:00:00.000Z');
+});
+
+test('localWeek: Monday 00:00 to Monday 00:00 around a wall-clock time', () => {
+  const monday = Date.parse('2026-12-14T00:00:00Z');
+  for (const t of ['2026-12-14T00:00:00Z', '2026-12-16T12:00:00Z', '2026-12-20T23:59:59Z']) {
+    assert.deepEqual(localWeek(Date.parse(t)), { start: monday, end: monday + 7 * 86_400_000 }, t);
+  }
+  assert.equal(iso(localWeek(monday - 1).start), '2026-12-07T00:00:00.000Z');
 });

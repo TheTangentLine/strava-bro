@@ -91,7 +91,8 @@ Static files never reach this code: Cloudflare serves `public/` directly, and on
 | `jobs.js` | `runScheduled(cron, env)`: closes the week, purges, then runs the catch-up |
 | `services.js` | `createServices(env)`: config, logger, db, strava, sync and targets for one invocation |
 | `config.js` | `loadConfig(env)` and `configFor(env)`: fail fast on missing values, validate the time zone; `makeLog(level)` |
-| `time.js` | `currentWeek(tz)` returns `{ start, end }` as UTC instants for Monday 00:00 to next Monday 00:00 local time, handling daylight saving |
+| `time.js` | `localWeek(ms)`: the Monday to Monday around a wall-clock time, plus time zone offsets |
+| `week.js` | `weeks.current()`: the open week, which closes when Sunday is over for the person furthest behind, and the SQL that places an activity by its own clock |
 | `db.js` | `createDb(env.DB, budget)`: `one`, `all`, `run`, `stmt`, `batch` over D1. The schema is in `migrations/` (see [Data model](05-data-model.md)) |
 | `strava.js` | `authorizeUrl(state)`, `exchangeCode(code)`, `accessToken(athleteId)` (refreshes under a D1 lease), `listActivitiesAfter()`, `getActivity()`, `revokeToken()` |
 | `sync.js` | `syncAthlete(id)`, `handleEvent(webhookEvent)`, `purge()`, `reconcileSome({ budget })` |

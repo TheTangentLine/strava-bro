@@ -886,13 +886,38 @@ function myActivities(b) {
     h('h2', null, 'Your activities'),
     b.myActivities.length === 0
       ? h('p', { class: 'muted' }, `No ${SPORT_NOUNS[state.sport]} yet this week.`)
-      : activityList(b.myActivities, b.week.timeZone));
+      : activityList(b.myActivities, 'mine'),
+    b.nextWeekActivities > 0 && h('p', { class: 'muted small' },
+      `${b.nextWeekActivities === 1 ? 'One more is' : `${b.nextWeekActivities} more are`} from your Monday, so ${b.nextWeekActivities === 1 ? 'it counts' : 'they count'} next week. That opens ${resetLabel(b.week.closesAt)}.`));
 }
 
-/** A list of activities: day, title (or the sport when there's none), stats, View on Strava. */
-function activityList(list, timeZone) {
-  return h('ul', { class: 'activities' }, list.map((a) => h('li', null,
-    h('span', { class: 'day' }, weekdayLabel(a.startDate, timeZone)),
+const SHORT_LIST = 5; // activities shown before "Show all"
+const openLists = new Set(); // lists left open, so a refresh doesn't fold them again
+
+/**
+ * A list of activities, newest first: day, title (or the sport when there's none), stats, View on
+ * Strava. A long one shows the latest few and a button for the rest. `key` names the list.
+ */
+function activityList(list, key) {
+  const items = list.map(activityItem);
+  if (list.length <= SHORT_LIST + 1) return h('ul', { class: 'activities' }, items); // no button just to hide one
+  const button = h('button', { class: 'button secondary show-all', type: 'button', onclick: () => {
+    if (!openLists.delete(key)) openLists.add(key);
+    update();
+  } });
+  const update = () => {
+    const open = openLists.has(key);
+    items.forEach((li, i) => { li.hidden = !open && i >= SHORT_LIST; });
+    button.textContent = open ? 'Show fewer' : `Show all ${list.length}`;
+    button.setAttribute('aria-expanded', String(open));
+  };
+  update();
+  return [h('ul', { class: 'activities' }, items), button];
+}
+
+function activityItem(a) {
+  return h('li', null,
+    h('span', { class: 'day' }, weekdayLabel(a.startDate, 'UTC')), // the clock where it started
     h('span', { class: 'activity' },
       h('span', { class: 'activity-name' }, a.name || a.sportType),
       h('span', { class: 'muted small' },
@@ -900,7 +925,7 @@ function activityList(list, timeZone) {
         [a.name && a.sportType, formatDistance(a.distance), formatDuration(a.movingTime),
           a.elevation >= 1 && `${Math.round(a.elevation)} m up`, a.tooFast ? 'too fast for Sweat' : formatSweat(a.sweat)]
           .filter(Boolean).map((part) => part.replace(/ /g, '\u00a0')).join(' · '))), // each stat stays on one line
-    h('a', { class: 'strava-link', href: a.url, target: '_blank', rel: 'noopener' }, 'View on Strava'))));
+    h('a', { class: 'strava-link', href: a.url, target: '_blank', rel: 'noopener' }, 'View on Strava'));
 }
 
 // ---------- Distance vs time (scatter) ----------
@@ -1557,7 +1582,7 @@ async function renderPerson(m) {
       h('h2', null, data.isYou ? 'Your activities' : `${data.nickname}'s activities`),
       data.activities.length === 0
         ? h('p', { class: 'muted' }, 'No runs or walks yet this week.')
-        : activityList(data.activities, data.week.timeZone)),
+        : activityList(data.activities, m.key)),
     h('p', { class: 'muted small members-note' }, data.isYou
       ? 'This is what people who share their activities see of yours. Titles stay private.'
       : `${data.nickname} chose to share these. Titles stay private.`));
@@ -1565,7 +1590,7 @@ async function renderPerson(m) {
 
 function footer(b) {
   return h('footer', { class: 'footer' },
-    h('p', { class: 'muted small' }, `Resets ${resetLabel(b.week.end)} · Updated ${timeAgo(b.lastSyncAt)}`),
+    h('p', { class: 'muted small' }, `Resets ${resetLabel(b.week.closesAt)} · Updated ${timeAgo(b.lastSyncAt)}`),
     h('img', { class: 'powered', src: '/brand/api_logo_pwrdBy_strava_horiz_white.svg', alt: 'Powered by Strava', width: '183', height: '19' }));
 }
 
@@ -1738,7 +1763,7 @@ function renderSettings() {
       h('p', null, h('strong', null, 'Who sees what: '),
         'everyone in the group can see your name and whether you share (on the People screen). If you share, the group sees your weekly totals, your streak and the awards they earned you. Your individual activities stay private, unless you also turn on “Show my activities to the group”: then people who turned it on too can see each run and walk (day, sport, distance, time, climb and Sweat, never titles), and the awards you got for single activities. Awards belong to your account, so one you won in another room shows too.'),
       h('p', null, h('strong', null, 'How long: '),
-        "activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Awards are kept as a name and a date, never the activity. Disconnecting deletes everything straight away."),
+        "activities are deleted when the week ends. Last week's totals stay 2 more days for the Monday recap. The time zone of your latest run or walk is kept, to know when everyone's week is over. Your streak is kept as a single number, and whether you won each week and hit the target, as yes/no flags. Awards are kept as a name and a date, never the activity. Disconnecting deletes everything straight away."),
       h('p', null, h('strong', null, 'Where: '),
         "on Cloudflare (Workers and D1), which hosts the app. Cloudflare's own backups of the database expire after 7 days.")),
     h('footer', { class: 'footer' },

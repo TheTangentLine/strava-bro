@@ -1,20 +1,20 @@
-// Closing the week: on Monday 00:00 (LEADERBOARD_TZ), before the purge deletes last week's
+// Closing the week: once Sunday is over for everyone (src/week.js), before the purge deletes last week's
 // activities, save everyone's totals for the "Last week" card, update target streaks, and
 // send the recap notification. See docs/11-cloudflare-workers.md.
-import { currentWeek, localParts, offsetMs, weekendStart } from './time.js';
-import { athleteKey, sportFilter, sweatColumn } from './leaderboard.js';
+import { localWeek } from './time.js';
+import { inWeekSql, localStartSql, OPEN_WEEK_KEY } from './week.js';
+import { athleteKey, sportFilter, sweatColumn, weekOut } from './leaderboard.js';
 import { AWARD_SWEAT, awardStatements, awardsFromWeek, awardsFromWin, bareWeek, goodWeek } from './awards.js';
 import { goalFromRow, goalHit, describeGoal, formatSweat, sweatSql } from './goal.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Last week's results stay this long after the week ends (Strava's data rules: keep it short). */
 export const RECAP_KEEP_MS = 2 * DAY_MS;
-const RECAP_WEEK_KEY = 'recap_week';
 const ROWS_PER_INSERT = 10; // 10 columns × 10 = 100 bound parameters, D1's limit
 const SEASON_ROWS_PER_INSERT = 16; // 6 columns × 16 = 96, under D1's 100
 
-/** The calendar year (in the leaderboard's time zone) a week starts in, stored for grouping. */
-export const seasonOf = (timeZone, weekStart) => localParts(timeZone, weekStart).year;
+/** The calendar year a week starts in, stored for grouping. */
+export const seasonOf = (weekStart) => new Date(weekStart).getUTCFullYear();
 
 export const formatKm = (m) => `${(m / 1000).toFixed(1)} km`;
 const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'}`;
@@ -25,39 +25,36 @@ function rankBySweat(rows) {
   return sorted.map((r) => ({ ...r, rank: sorted.findIndex((s) => s.sweat === r.sweat) + 1 }));
 }
 
-export function createWeekly({ config, db, push, log = console }) {
+export function createWeekly({ db, weeks, push, log = console }) {
   /**
    * Closes the week that just ended, once. Safe to call on every cron: it does nothing until
    * a new week starts, and two runs at once can't both close it.
    */
   async function closeWeekIfNeeded(now = Date.now()) {
-    const { start } = currentWeek(config.timeZone, now);
-    const last = await db.one('SELECT value FROM app_state WHERE key = ?', RECAP_WEEK_KEY);
-    if (!last) {
+    const week = await weeks.current(now);
+    const { start } = week;
+    if (week.open === null) {
       // First run ever: there's no finished week with data to recap yet.
-      await db.run('INSERT OR IGNORE INTO app_state (key, value) VALUES (?, ?)', RECAP_WEEK_KEY, String(start));
+      await db.run('INSERT OR IGNORE INTO app_state (key, value) VALUES (?, ?)', OPEN_WEEK_KEY, String(start));
       return null;
     }
-    if (Number(last.value) >= start) return null;
+    if (week.open >= start) return null;
 
     // Claim the close. Only one invocation gets changes = 1.
     const claim = await db.run(
-      'UPDATE app_state SET value = ? WHERE key = ? AND CAST(value AS INTEGER) < ?', String(start), RECAP_WEEK_KEY, start);
+      'UPDATE app_state SET value = ? WHERE key = ? AND CAST(value AS INTEGER) < ?', String(start), OPEN_WEEK_KEY, start);
     if (!claim.changes) return null;
 
     // Every room at once: one row per room and member who joined before the week ended.
-    const prev = currentWeek(config.timeZone, start - 1);
+    const prev = { ...week, ...localWeek(start - 1), closesAt: start - week.last * 1000 };
     const filter = sportFilter('all', 'act.sport_type');
-    const weekBefore = currentWeek(config.timeZone, prev.start - 1);
-    const twoBefore = currentWeek(config.timeZone, weekBefore.start - 1);
-    // Saturday 00:00 on each runner's own clock (the board's, if an activity doesn't say).
-    const saturday = weekendStart(config.timeZone, prev);
-    const boardOffset = offsetMs(config.timeZone, saturday);
+    const weekBefore = localWeek(prev.start - 1);
+    const twoBefore = localWeek(weekBefore.start - 1);
     const [totals, targets, rooms, earlier] = await Promise.all([
       db.all(`
         SELECT m.room_id AS roomId, a.id, m.nickname, m.share_opt_in AS shared, m.target_streak AS streak,
                a.sweat_streak AS sweatStreak, a.sweat_misses AS sweatMisses, a.bare_streak AS bareStreak,
-               COALESCE(SUM(CASE WHEN act.start_date + COALESCE(act.utc_offset * 1000, ?) >= ? THEN ${sweatSql('act')} END), 0) AS weekendSweat,
+               COALESCE(SUM(CASE WHEN ${localStartSql(prev)} >= ? THEN ${sweatSql('act')} END), 0) AS weekendSweat,
                COALESCE(SUM(act.distance), 0)    AS distance,
                COALESCE(SUM(act.moving_time), 0) AS movingTime,
                COUNT(act.id)                     AS activities,
@@ -65,9 +62,9 @@ export function createWeekly({ config, db, push, log = console }) {
           FROM room_members m
           JOIN athletes a ON a.id = m.athlete_id
           LEFT JOIN activities act ON act.athlete_id = a.id
-           AND act.start_date >= ? AND act.start_date < ? AND ${filter.sql}
+           AND ${inWeekSql(prev)} AND ${filter.sql}
          WHERE m.joined_at < ?
-         GROUP BY m.room_id, a.id`, boardOffset, saturday + boardOffset, prev.start, prev.end, ...filter.params, prev.end),
+         GROUP BY m.room_id, a.id`, prev.end - 2 * DAY_MS, ...filter.params, prev.closesAt),
       db.all("SELECT room_id, sweat_value FROM targets WHERE status = 'active'"),
       db.all('SELECT id, name FROM rooms'),
       db.all('SELECT room_id, week_start, athlete_id, won FROM season_weeks WHERE week_start IN (?, ?)', weekBefore.start, twoBefore.start),
@@ -93,7 +90,7 @@ export function createWeekly({ config, db, push, log = console }) {
       if (!byRoom.has(t.roomId)) byRoom.set(t.roomId, []);
       byRoom.get(t.roomId).push(t);
     }
-    const season = seasonOf(config.timeZone, prev.start);
+    const season = seasonOf(prev.start);
     const won = new Set(); // "room:athlete"
     const seasonRows = [];
     const earned = []; // [athleteId, awardId]
@@ -103,8 +100,8 @@ export function createWeekly({ config, db, push, log = console }) {
         const hitIds = list.filter((t) => hit(t) === 1).map((t) => t.id);
         statements.push(hitIds.length
           ? db.stmt(`UPDATE room_members SET target_streak = CASE WHEN athlete_id IN (${hitIds.map(() => '?').join(', ')})
-                       THEN target_streak + 1 ELSE 0 END WHERE room_id = ? AND joined_at < ?`, ...hitIds, roomId, prev.end)
-          : db.stmt('UPDATE room_members SET target_streak = 0 WHERE room_id = ? AND joined_at < ?', roomId, prev.end));
+                       THEN target_streak + 1 ELSE 0 END WHERE room_id = ? AND joined_at < ?`, ...hitIds, roomId, prev.closesAt)
+          : db.stmt('UPDATE room_members SET target_streak = 0 WHERE room_id = ? AND joined_at < ?', roomId, prev.closesAt));
       }
       // Winners history: one row for everyone who shared, with whether they won and hit the target.
       const shared = rankBySweat(list.filter((t) => t.shared === 1));
@@ -136,11 +133,11 @@ export function createWeekly({ config, db, push, log = console }) {
     const among = (ids) => (ids.length ? `id IN (${ids.map(() => '?').join(', ')})` : '0');
     statements.push(
       db.stmt(`UPDATE athletes SET sweat_streak = CASE WHEN ${among(good)} THEN sweat_streak + 1 ELSE 0 END
-                WHERE id IN (SELECT athlete_id FROM room_members WHERE joined_at < ?)`, ...good, prev.end),
+                WHERE id IN (SELECT athlete_id FROM room_members WHERE joined_at < ?)`, ...good, prev.closesAt),
       db.stmt(`UPDATE athletes SET sweat_misses = CASE WHEN sweat_streak > 0 THEN 0 ELSE sweat_misses + 1 END
-                WHERE id IN (SELECT athlete_id FROM room_members WHERE joined_at < ?)`, prev.end),
+                WHERE id IN (SELECT athlete_id FROM room_members WHERE joined_at < ?)`, prev.closesAt),
       db.stmt(`UPDATE athletes SET bare_streak = CASE WHEN ${among(bare)} THEN bare_streak + 1 ELSE 0 END
-                WHERE id IN (SELECT athlete_id FROM room_members WHERE joined_at < ?)`, ...bare, prev.end),
+                WHERE id IN (SELECT athlete_id FROM room_members WHERE joined_at < ?)`, ...bare, prev.closesAt),
       ...awardStatements(db, earned, now),
     );
     await db.batch(statements);
@@ -211,7 +208,6 @@ export function createWeekly({ config, db, push, log = console }) {
       roomId, roomId);
     if (!rows.length) return null;
     const weekStart = rows[0].week_start;
-    const week = currentWeek(config.timeZone, weekStart);
     const r0 = rows[0];
     const target = r0.target_sweat > 0 ? { sweat: r0.target_sweat } : null;
     // Others appear only if they shared then and still share now.
@@ -221,7 +217,7 @@ export function createWeekly({ config, db, push, log = console }) {
     const top = shared[0]?.sweat > 0 ? shared.filter((r) => r.rank === 1) : [];
 
     return {
-      week: { start: new Date(week.start).toISOString(), end: new Date(week.end).toISOString() },
+      week: weekOut(localWeek(weekStart)),
       target,
       members: viewerSharing ? shared.length : null,
       reached: viewerSharing && target ? shared.filter((r) => r.hit === 1).length : null,
@@ -271,7 +267,7 @@ export function createWeekly({ config, db, push, log = console }) {
     }
 
     const weeks = [...byWeek].map(([weekStart, list]) => {
-      const week = currentWeek(config.timeZone, weekStart);
+      const week = localWeek(weekStart);
       const hadTarget = list.some((r) => r.hit !== null);
       const me = list.find((r) => r.id === viewerId);
       return {

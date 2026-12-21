@@ -209,7 +209,7 @@ flowchart TB
 
 **Rate-limit cost for 6 friends** is about 24 list calls a day for catch-up, plus one call per activity event, plus manual refreshes: roughly 100 requests a day against a read limit of 2,000.
 
-**Week rollover:** at Monday 00:00 (in `LEADERBOARD_TZ`) the next purge clears last week, and the board starts at zero.
+**Week rollover:** everyone has their own Monday to Sunday: an activity counts in the week it was on the clock where it started. The week closes, for everyone at once, when Sunday is over for the person furthest behind, judged by each one's latest run or walk (`src/week.js`). With Brisbane (GMT+10) and Vietnam (GMT+7) that's 3:00 AM in Brisbane. A run someone already did on their Monday is kept, and shows up once the new week opens. The next cron (every 15 minutes) then saves the results and clears last week. A closed week never reopens, even if someone turns up further behind.
 
 ---
 

@@ -311,8 +311,9 @@ test('10. Two athletes, only one opts in', async () => {
   assert.equal(seenByB.sharing, false);
   assert.deepEqual(seenByB.entries, []);
   assert.equal(seenByB.me.nickname, 'Private');
-  assert.equal(seenByB.week.timeZone, TZ);
-  assert.equal(seenByB.week.start, new Date(week.start).toISOString());
+  assert.equal(seenByB.week.timeZone, 'UTC'); // wall-clock times, written as UTC
+  assert.equal(seenByB.week.start, new Date(week.start + 10 * 3600_000).toISOString());
+  assert.equal(seenByB.week.closesAt, new Date(week.end).toISOString());
 });
 
 test('11. Run and walk filters, rides ignored, last week', async () => {

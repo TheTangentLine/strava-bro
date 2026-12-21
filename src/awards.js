@@ -4,7 +4,7 @@
 import { AWARDS } from '../public/award-list.js';
 import { SPORT_GROUPS } from './leaderboard.js';
 import { activitySweat, MAX_SWEAT_KMH, tooFast } from './goal.js';
-import { localParts } from './time.js';
+import { inWeekSql } from './week.js';
 
 /** Sweat that counts as a good week, in every room, whatever its target. */
 export const AWARD_SWEAT = 20;
@@ -28,16 +28,14 @@ const isRun = (a) => SPORT_GROUPS.run.includes(a.sport_type);
 const isWalk = (a) => SPORT_GROUPS.walk.includes(a.sport_type);
 export const goodWeek = (sweat) => sweat + EPSILON >= AWARD_SWEAT;
 
-/** Awards this week's activities earn, given the streak and misses up to last week. */
-export function awardsFromActivities(activities, { streak = 0, misses = 0, target = null, timeZone }) {
+/** Awards this week's activities earn, given the streak and misses up to last week. `home` is the UTC offset for ones without their own. */
+export function awardsFromActivities(activities, { streak = 0, misses = 0, target = null, home = 0 }) {
   const out = [];
   // Over 25 km/h is a car or a bike, as for Sweat.
   const real = activities.map((a) => ({ ...a, movingTime: a.moving_time })).filter((a) => a.movingTime > 0 && !tooFast(a));
   const beforeRooster = (a) => {
-    // On their own clock: the board's time zone may be another one.
-    const { hour, minute } = a.utc_offset == null
-      ? localParts(timeZone, a.start_date) : localParts('UTC', a.start_date + a.utc_offset * 1000);
-    return hour * 60 + minute < 5 * 60 + 30;
+    const local = new Date(a.start_date + (a.utc_offset ?? home) * 1000); // on their own clock
+    return local.getUTCHours() * 60 + local.getUTCMinutes() < 5 * 60 + 30;
   };
   if (real.some((a) => isWalk(a) && a.distance >= 10_000)) out.push('snail');
   if (real.some((a) => isRun(a) && beforeRooster(a))) out.push('rooster');
@@ -136,7 +134,7 @@ export function awardStatements(db, pairs, now) {
   return out;
 }
 
-export function createAwards({ config, db, log = console }) {
+export function createAwards({ db, log = console }) {
   /**
    * After a sync: gives the athlete what this week's activities earned, and Twins to whoever went
    * with them. Returns the athlete's new ones. Never fails the caller.
@@ -154,13 +152,13 @@ export function createAwards({ config, db, log = console }) {
                act.sport_type, act.start_date, act.distance, act.moving_time, act.elevation, act.country, act.utc_offset,
                ${PARTNERS_SQL} AS partners
           FROM athletes a
-          LEFT JOIN activities act ON act.athlete_id = a.id AND act.start_date >= ? AND act.start_date < ?
-         WHERE a.id = ?`, week.start, week.end, athleteId);
+          LEFT JOIN activities act ON act.athlete_id = a.id AND ${inWeekSql(week)}
+         WHERE a.id = ?`, athleteId);
       const activities = rows.filter((r) => r.sport_type);
       if (!activities.length) return [];
       const [{ streak, misses, target, held: heldIds }] = rows;
       const held = new Set((heldIds ?? '').split(','));
-      const fresh = awardsFromActivities(activities, { streak, misses, target, timeZone: config.timeZone }).filter((id) => !held.has(id));
+      const fresh = awardsFromActivities(activities, { streak, misses, target, home: week.home }).filter((id) => !held.has(id));
       const statements = [];
 
       // The Traveller: remember each new country, until there are enough.

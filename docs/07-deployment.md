@@ -47,7 +47,7 @@ cp .env.example .env && chmod 600 .env
 | `STRAVA_WEBHOOK_VERIFY_TOKEN` | yes | output of `openssl rand -hex 16` | Any random string |
 | `STRAVA_SUBSCRIPTION_ID` | after step 7 | `120475` | Ignores events for any other subscription |
 | `INVITE_CODE` | no | `blue-otter-42` | The first room's code, set on first use. Other rooms get theirs from `npm run room`. Make it hard to guess. |
-| `LEADERBOARD_TZ` | no | `Australia/Brisbane` | Weeks run Monday to Monday in this zone. For friends in several countries, use the one furthest behind, so everyone gets their whole Sunday. Awards about the time of day use each runner's own clock. |
+| `LEADERBOARD_TZ` | no | `Australia/Brisbane` | Used only when Strava gives no local time. Otherwise everyone's week follows their own clock. |
 | `DB_PATH` | no | `./data/leaderboard.db` | SQLite file |
 | `RECONCILE_HOURS` | no | `6` | Catch-up sync interval |
 

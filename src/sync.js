@@ -1,7 +1,7 @@
 // Full syncs, webhook events, purge and catch-up. See docs/02-flows.md.
-import { currentWeek } from './time.js';
 import { isTracked } from './leaderboard.js';
 import { countryOf } from './countries.js';
+import { FURTHEST_AHEAD_MS, localStartSql } from './week.js';
 import { RECAP_KEEP_MS } from './weekly.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -77,8 +77,14 @@ export function upsertActivities(db, rows) {
   return out;
 }
 
-export function createSync({ config, db, strava, overtakes = null, awards = null, log = console }) {
-  const week = () => currentWeek(config.timeZone);
+/** Remembers the UTC offset of their latest activity: it decides when the week closes. */
+const LATEST_OFFSET_SQL = `utc_offset = COALESCE((SELECT act.utc_offset FROM activities act
+  WHERE act.athlete_id = athletes.id AND act.utc_offset IS NOT NULL ORDER BY act.start_date DESC LIMIT 1), utc_offset)`;
+
+/** Is it this week's or, for someone already on Monday, next week's? Both are kept. */
+const fromWeek = (row, week) => row.startDate + (row.utcOffset ?? week.home) * 1000 >= week.start;
+
+export function createSync({ config, db, strava, weeks, overtakes = null, awards = null, log = console }) {
   const athleteExists = async (id) => !!(await db.one('SELECT 1 AS ok FROM athletes WHERE id = ?', id));
   const deleteActivity = (id, athleteId) =>
     db.run('DELETE FROM activities WHERE id = ? AND athlete_id = ?', id, athleteId);
@@ -93,25 +99,24 @@ export function createSync({ config, db, strava, overtakes = null, awards = null
   }
 
   /**
-   * Replaces this week's rows for one athlete with what Strava has. Returns the count.
+   * Replaces one athlete's rows from this week on with what Strava has. Returns the count.
    * With notify, people they overtook get a push (manual refresh, not sign-in or catch-up).
    */
-  async function syncAthlete(athleteId, { notify = false } = {}) {
-    const w = week();
-    const list = await strava.listActivitiesAfter(athleteId, Math.floor(w.start / 1000) - 1);
+  async function syncAthlete(athleteId, { notify = false, week = null } = {}) {
+    const w = week ?? await weeks.current();
+    const list = await strava.listActivitiesAfter(athleteId, Math.floor((w.start - FURTHEST_AHEAD_MS) / 1000) - 1);
     const now = Date.now();
     const rows = list
       .map((a) => toActivityRow(a, athleteId, now))
-      .filter((r) => r && r.startDate >= w.start && r.startDate < w.end);
+      .filter((r) => r && fromWeek(r, w));
     // The athlete may have been deleted while we waited on Strava.
     if (!(await athleteExists(athleteId))) return 0;
     const before = notify && overtakes ? await overtakes.sweatBefore(athleteId, w) : null;
     // One batch is one transaction: readers see the old week or the new one, never half.
     await db.batch([
-      db.stmt('DELETE FROM activities WHERE athlete_id = ? AND start_date >= ? AND start_date < ?',
-        athleteId, w.start, w.end),
+      db.stmt(`DELETE FROM activities WHERE athlete_id = ? AND ${localStartSql(w, 'activities')} >= ?`, athleteId, w.start),
       ...upsertActivities(db, rows),
-      db.stmt('UPDATE athletes SET last_sync_at = ? WHERE id = ?', Date.now(), athleteId),
+      db.stmt(`UPDATE athletes SET last_sync_at = ?, ${LATEST_OFFSET_SQL} WHERE id = ?`, Date.now(), athleteId),
     ]);
     await awards?.check(athleteId, w);
     if (before !== null) await checkOvertakes(athleteId, before, w);
@@ -166,12 +171,12 @@ export function createSync({ config, db, strava, overtakes = null, awards = null
       throw err;
     }
 
-    const w = week();
+    const w = await weeks.current();
     const row = toActivityRow(activity, athleteId);
-    if (row && row.startDate >= w.start && row.startDate < w.end) {
+    if (row && fromWeek(row, w)) {
       if (!(await athleteExists(athleteId))) return;
       const before = overtakes ? await overtakes.sweatBefore(athleteId, w) : null;
-      await db.batch(upsertActivities(db, [row]));
+      await db.batch([...upsertActivities(db, [row]), db.stmt(`UPDATE athletes SET ${LATEST_OFFSET_SQL} WHERE id = ?`, athleteId)]);
       await awards?.check(athleteId, w);
       if (before !== null) await checkOvertakes(athleteId, before, w);
     } else {
@@ -181,14 +186,14 @@ export function createSync({ config, db, strava, overtakes = null, awards = null
 
   /** Deletes data past its retention limit, in one batch. */
   async function purge(now = Date.now()) {
-    const { start } = currentWeek(config.timeZone, now);
+    const w = await weeks.current(now);
     const [a, p, s, i] = await db.batch([
-      db.stmt('DELETE FROM activities WHERE start_date < ? OR fetched_at < ?', start, now - CACHE_LIMIT_MS),
+      db.stmt(`DELETE FROM activities WHERE ${localStartSql(w, 'activities')} < ? OR fetched_at < ?`, w.start, now - CACHE_LIMIT_MS),
       db.stmt('DELETE FROM pending_logins WHERE created_at < ?', now - PENDING_TTL_MS),
       db.stmt('DELETE FROM sessions WHERE last_seen_at < ?', now - SESSION_IDLE_MS),
       db.stmt('DELETE FROM invite_failures WHERE at < ?', now - INVITE_WINDOW_MS),
       // Last week's results go 2 days after that week ended.
-      db.stmt('DELETE FROM weekly_results WHERE week_start < ?', now - 7 * DAY_MS - RECAP_KEEP_MS),
+      db.stmt('DELETE FROM weekly_results WHERE week_start < ?', now + w.last * 1000 - 7 * DAY_MS - RECAP_KEEP_MS),
     ]);
     const result = { activities: a.changes, pending: p.changes, sessions: s.changes, inviteFailures: i.changes };
     if (result.activities || result.sessions) {
@@ -209,12 +214,13 @@ export function createSync({ config, db, strava, overtakes = null, awards = null
         ORDER BY COALESCE(last_sync_at, 0), id`,
       now - config.reconcileHours * 60 * 60 * 1000,
     );
+    const week = due.length ? await weeks.current(now) : null;
     let ok = 0;
     let failed = 0;
     for (const { id } of due) {
       if (db.budget.used + CALLS_PER_SYNC > budget) break;
       try {
-        await syncAthlete(id);
+        await syncAthlete(id, { week });
         ok++;
       } catch (err) {
         failed++;

@@ -9,7 +9,7 @@ import { startMockStrava } from '../test/mock-strava.js';
 import { createD1 } from '../dev/d1-shim.js';
 import { startHost } from '../dev/node-host.js';
 import { configFor } from '../src/config.js';
-import { currentWeek } from '../src/time.js';
+import { currentWeek, localWeek, offsetMs } from '../src/time.js';
 import { b64url } from '../src/push.js';
 import { seasonOf } from '../src/weekly.js';
 import { createRoomStatements } from '../src/rooms.js';
@@ -56,6 +56,10 @@ for (const [f, sportType, name, km, min, elev, people = 1] of [
   [0.35, 'Walk', 'Evening Walk', 4.6, 52, 30],
   [0.45, 'Ride', 'Hill Ride (not counted)', 30.0, 72, 410],
   [0.60, 'Walk', 'Lunch Walk', 3.1, 38, 12],
+  [0.20, 'Walk', 'Walk to work', 1.2, 15, 5],
+  [0.40, 'Walk', 'Walk to work', 1.2, 15, 5],
+  [0.55, 'Walk', 'Walk home', 1.3, 16, 4],
+  [0.75, 'Walk', 'Walk to work', 1.2, 14, 5],
   [0.85, 'Run', 'Easy Run', 5.4, 31, 20, 2], // with Jo: refresh after joining to earn Twins
 ]) {
   mock.addActivity({ id: ++nextId, athleteId: 1, start: when(f), sportType, name, distance: km * 1000, movingTime: min * 60, elevation: elev, athlete_count: people });
@@ -112,7 +116,8 @@ for (const [id, vote] of [[2, 'agree'], [3, 'agree'], [6, 'decline']]) {
 }
 
 // Last week: a recap card (Sam won) and some target streaks.
-const prevWeek = currentWeek(config.timeZone, week.start - 1);
+const openWeek = localWeek(now + offsetMs(config.timeZone, now)); // weeks are stored as wall-clock times
+const prevWeek = localWeek(openWeek.start - 1);
 const addResult = db.prepare(`
   INSERT INTO weekly_results (week_start, room_id, athlete_id, shared, distance, moving_time, activities, sweat, target_sweat, hit)
   VALUES (?, 1, ?, 1, ?, ?, ?, ?, 20, ?)`);
@@ -120,7 +125,7 @@ for (const [id, km, min, n, sweat, streak, hit] of [[2, 27.4, 150, 4, 61.2, 3, 1
   addResult.run(prevWeek.start, id, km * 1000, min * 60, n, sweat, hit);
   db.prepare('UPDATE room_members SET target_streak = ? WHERE room_id = 1 AND athlete_id = ?').run(streak, id);
 }
-db.prepare("INSERT INTO app_state (key, value) VALUES ('recap_week', ?)").run(String(week.start));
+db.prepare("INSERT INTO app_state (key, value) VALUES ('recap_week', ?)").run(String(openWeek.start));
 
 // Winners history: 8 weeks of winners and target hits, matching the streaks above.
 const addSeasonWeek = db.prepare('INSERT INTO season_weeks (week_start, season, room_id, athlete_id, won, hit) VALUES (?, ?, 1, ?, ?, ?)');
@@ -129,9 +134,9 @@ const seasonHistory = [ // [winner, people who hit the target], most recent week
 ];
 let seasonWeek = prevWeek;
 for (const [winner, hits] of seasonHistory) {
-  const season = seasonOf(config.timeZone, seasonWeek.start);
+  const season = seasonOf(seasonWeek.start);
   for (const id of [2, 3, 4, 5, 6]) addSeasonWeek.run(seasonWeek.start, season, id, id === winner ? 1 : 0, hits.includes(id) ? 1 : 0);
-  seasonWeek = currentWeek(config.timeZone, seasonWeek.start - 1);
+  seasonWeek = localWeek(seasonWeek.start - 1);
 }
 
 // Friends already have some awards. Yours come from your first sync.

@@ -1,5 +1,13 @@
-// Week boundaries in the leaderboard's time zone.
-// A week runs from Monday 00:00 local to the next Monday 00:00 local.
+// Weeks and time zones. A week runs from Monday 00:00 local to the next Monday 00:00 local.
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const A_MONDAY = Date.UTC(1970, 0, 5);
+
+/** The week around a wall-clock time written as if it were UTC, in the same form. */
+export function localWeek(localMs) {
+  const start = A_MONDAY + Math.floor((localMs - A_MONDAY) / WEEK_MS) * WEEK_MS;
+  return { start, end: start + WEEK_MS };
+}
 
 const formatters = new Map();
 
@@ -49,7 +57,8 @@ function localToUtc(timeZone, localMs) {
 }
 
 /**
- * Returns { start, end } as UTC epoch ms for the week containing `now`.
+ * Returns { start, end } as UTC instants for the week containing `now` in one time zone.
+ * (The app itself uses src/week.js. This is for the demo and the tests.)
  */
 export function currentWeek(timeZone, now = Date.now()) {
   const p = localParts(timeZone, now);
@@ -57,9 +66,4 @@ export function currentWeek(timeZone, now = Date.now()) {
   const startLocal = Date.UTC(p.year, p.month - 1, p.day - daysSinceMonday);
   const endLocal = Date.UTC(p.year, p.month - 1, p.day - daysSinceMonday + 7);
   return { start: localToUtc(timeZone, startLocal), end: localToUtc(timeZone, endLocal) };
-}
-
-/** Saturday 00:00 local in a week from currentWeek(), as a UTC instant. */
-export function weekendStart(timeZone, week) {
-  return localToUtc(timeZone, week.end + offsetMs(timeZone, week.end) - 2 * 24 * 60 * 60 * 1000);
 }
